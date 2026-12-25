@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guy's Octopus Tank</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #071520; font: 14px/1.35 "Segoe UI", system-ui, sans-serif; color: #e8f6f8; }
+  #view { position: fixed; inset: 0; }
+  #view canvas { display: block; }
+  .panel { position: fixed; background: rgba(8, 27, 40, 0.82); border: 2px solid #2b6377; border-radius: 12px; padding: 10px 12px; }
+  #controls { left: 12px; top: 12px; width: 230px; max-height: calc(100% - 48px); overflow-y: auto; }
+  h1 { font-size: 17px; margin: 0 0 8px; }
+  h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: #8fc6d1; margin: 10px 0 5px; }
+  select, button { font: inherit; color: inherit; background: #12394c; border: 2px solid #3d7f94; border-radius: 8px; padding: 4px 9px; cursor: pointer; }
+  select { width: 100%; }
+  button:hover { background: #1b526a; }
+  button.on { background: #e9b44c; border-color: #ffe0a0; color: #1c1406; }
+  .row { display: flex; flex-wrap: wrap; gap: 5px; }
+  label { display: block; margin: 3px 0; cursor: pointer; }
+  #status { left: 50%; transform: translateX(-50%); bottom: 12px; text-align: center; width: max-content; max-width: min(620px, 92vw); }
+  #why { color: #ffe2a8; font-size: 13px; }
+  #why:empty { display: none; }
+  #doing { font-weight: 600; font-size: 15px; }
+  #hint, #pace { color: #9fc4cc; font-size: 12px; }
+  #speed { width: 100%; accent-color: #e9b44c; cursor: pointer; }
+  .small { color: #9fc4cc; font-size: 12px; margin-top: 4px; }
+  .limits label { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .limits input { width: 70px; font: inherit; color: inherit; background: #12394c; border: 2px solid #3d7f94; border-radius: 8px; padding: 2px 6px; }
+  #showPanel { position: fixed; left: 12px; top: 12px; opacity: 0.7; }
+  .panel .mini { float: right; position: sticky; top: 0; z-index: 1; width: 32px; height: 32px; margin: -4px -4px 0 8px; padding: 0; font-size: 18px; line-height: 1; }
+  .panel.min > :not(.keep) { display: none !important; }
+  .panel.min > h1, .panel.min > #doing { margin: 0; line-height: 24px; white-space: nowrap; }
+  #controls.min, #selfPanel.min { width: auto; display: flex; align-items: center; gap: 10px; }
+  #controls.min > .mini, #selfPanel.min > .mini { order: 1; margin: 0; }
+  #status { padding-left: 46px; padding-right: 46px; box-sizing: border-box; }
+  #status .mini { position: absolute; right: 6px; top: 6px; margin: 0; }
+  body.bare #selfPanel { display: none !important; }
+  #help { left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(520px, 90vw); max-height: 84vh; overflow-y: auto; z-index: 5; }
+  #help p { margin: 0; }
+  #help dl { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin: 0 0 10px; }
+  #help dt { font-weight: 600; color: #ffe2a8; }
+  #help dd { margin: 0; }
+  [hidden] { display: none !important; }
+  #problem { position: fixed; inset: auto 12px 12px 12px; background: #6b1d1d; padding: 10px; border-radius: 8px; display: none; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div id="view"></div>
+
+<div id="controls" class="panel">
+  <h1>Guy's Octopus Tank</h1>
+  <h2>Octopus</h2>
+  <select id="species" aria-label="Kind of octopus"></select>
+  <div class="row" style="margin-top:6px"><button id="another">Another individual</button></div>
+  <h2>What it does</h2>
+  <div class="row">
+    <button data-order="roam">Roam freely</button>
+    <button data-order="rest">Rest</button>
+    <button data-order="crawl">Crawl</button>
+    <button data-order="swim">Swim</button>
+    <button data-order="reach">Reach</button>
+    <button data-order="squeeze" title="Through the slit between the two tall stones">Squeeze through</button>
+    <button data-order="climb" title="Up the front glass, holding with its suckers">Climb the glass</button>
+    <button data-order="carry" title="It picks up a loose stone, toy or model and takes it somewhere else">Carry something</button>
+    <button data-order="den" title="It builds a wall of loose stones round its den. Scatter some stones first.">Build its den</button>
+    <button data-order="blend" title="It keeps still and takes the colour and texture of what is beside it">Blend in</button>
+    <button data-order="hide" title="It goes into its den and hides">Hide</button>
+    <button data-order="sleep" title="It goes to its den and sleeps. Food still wakes it.">Sleep</button>
+  </div>
+  <h2>Stones</h2>
+  <div class="row">
+    <button id="stones" title="Six loose stones drop in, for carrying and building">Scatter stones</button>
+    <button id="scare" title="A big stone drops onto it. It may freeze, or flee in a cloud of ink and hide.">Drop a big stone on it</button>
+  </div>
+  <h2>Drop in food</h2>
+  <div class="row">
+    <button data-food="crab">Crab</button>
+    <button data-food="shrimp">Shrimp</button>
+    <button data-food="fish">Small fish</button>
+    <button data-food="clam">Clam</button>
+  </div>
+  <label><input type="checkbox" id="alive" checked> Alive</label>
+  <h2>Feeding spot</h2>
+  <div class="row">
+    <button id="signalFeed" title="The lamp flashes, then food drops at the ring. Do it a few times and it learns.">Flash, then feed there</button>
+    <button id="signalOnly" title="The lamp flashes and no food comes">Flash only</button>
+    <button id="moveSpot" title="Then click the sand where the ring should go">Move the ring</button>
+  </div>
+  <select id="spotFood" aria-label="Food for the feeding spot" style="margin-top:6px">
+    <option value="crab">Crab there</option>
+    <option value="shrimp" selected>Shrimp there</option>
+    <option value="fish">Small fish there</option>
+    <option value="clam">Clam there</option>
+  </select>
+  <div id="learnt" class="small"></div>
+  <h2>Puzzles</h2>
+  <select id="puzzle" aria-label="Puzzle"></select>
+  <div class="row" style="margin-top:6px">
+    <button id="dropPuzzle">Drop it in</button>
+    <button id="hideFood" title="Then click a toy, puzzle or your own model: the food chosen below is shut inside it">Hide food in…</button>
+  </div>
+  <select id="boxFood" aria-label="Food to hide" style="margin-top:6px">
+    <option value="crab">Hide a crab</option>
+    <option value="shrimp">Hide a shrimp</option>
+    <option value="fish">Hide a small fish</option>
+    <option value="clam">Hide a clam</option>
+  </select>
+  <h2>Toys</h2>
+  <select id="toy" aria-label="Toy"></select>
+  <div class="row" style="margin-top:6px"><button id="dropToy">Drop it in</button>
+    <button id="playToy" title="It pulls a floating thing down and lets it pop up, or picks up one on the sand and turns it over.">Play with one</button></div>
+  <h2>Your 3D models</h2>
+  <div class="row">
+    <button id="addModel" title="STL, 3MF, OBJ or GLB. You can also drag a file onto the tank.">Add a model…</button>
+    <button id="remove" title="Then click anything to take it out. A right-click does the same.">Take things out</button>
+  </div>
+  <input type="file" id="modelFile" accept=".stl,.3mf,.obj,.glb,.gltf" multiple hidden>
+  <h2>Normal arm speed: <output id="speedShown">100%</output></h2>
+  <input type="range" id="speed" min="25" max="250" step="5" value="100" aria-label="Normal arm speed"
+    title="Resting and exploring run slower than this, swimming a little faster.">
+  <h2>Day and night</h2>
+  <select id="daylight" aria-label="Time of day" title="It is busiest at dusk">
+    <option value="auto">Passes by itself (8 minutes)</option>
+    <option value="day">Stay day</option>
+    <option value="dusk">Stay dusk</option>
+    <option value="night">Stay night</option>
+    <option value="dawn">Stay dawn</option>
+  </select>
+  <h2>Most in the tank at once</h2>
+  <div class="limits" title="Choose any number. When it is full, the oldest one makes room.">
+    <label>Toys, stones, puzzles <input type="number" id="limitToys" min="1" step="1"></label>
+    <label>Your own models <input type="number" id="limitModels" min="1" step="1"></label>
+    <label>Food creatures <input type="number" id="limitFood" min="1" step="1"></label>
+  </div>
+  <h2>View</h2>
+  <label><input type="checkbox" id="follow"> Follow the octopus</label>
+  <label><input type="checkbox" id="slow"> Slow motion</label>
+  <label><input type="checkbox" id="pause"> Pause</label>
+  <div class="row" style="margin-top:6px">
+    <button data-view="front">Front</button>
+    <button data-view="side">Side</button>
+    <button data-view="top">Top</button>
+    <button data-view="close">Close up</button>
+  </div>
+  <div class="row" style="margin-top:6px">
+    <button id="hidePanel" title="Key: P">Hide all panels</button>
+    <button id="fullScreen" title="Key: L">Full screen</button>
+    <button id="helpButton" title="Key: H">Help</button>
+  </div>
+  <label style="margin-top:6px">Detail
+    <select id="detail" aria-label="Detail">
+      <option value="full">Full</option>
+      <option value="lighter">Lighter, for a slower computer</option>
+      <option value="lightest">Lightest (also draws half as often)</option>
+    </select>
+  </label>
+  <h2>Sound, photo and video</h2>
+  <div class="row">
+    <button id="mute" title="Key: M">Sound: on</button>
+    <button id="photo" title="Key: K">Take a photo</button>
+    <button id="record" title="Key: V">Record video</button>
+  </div>
+  <h2>Save your tank</h2>
+  <div class="row">
+    <button id="saveTank" title="The octopus, the things in the tank and where they are">Save tank</button>
+    <button id="loadTank">Load saved tank</button>
+    <button id="saveFile">Save to a file</button>
+    <button id="openFile">Open a file…</button>
+  </div>
+  <input type="file" id="tankFile" accept=".json" hidden>
+  <div id="saveNote" class="small"></div>
+</div>
+
+<button id="showPanel" hidden title="Key: P">Show panels</button>
+<div id="help" class="panel" hidden>
+  <h1>How to use the tank</h1>
+  <h2>Mouse</h2>
+  <p>Drag the water to turn the tank; scroll to zoom. Click the sand or a thing to call the octopus. Click the water to tap on the glass. Drag food, rocks and models to move them; scroll while holding a model to resize it. Right-click takes something out. Hold the pointer still over a resting octopus and it watches it.</p>
+  <p>The <b>–</b> button on a panel shrinks it and <b>+</b> brings it back. <b>Hide all panels</b> clears the view.</p>
+  <h2>Keys</h2>
+  <dl>
+    <dt>1 2 3 4</dt><dd>Drop in a crab, shrimp, small fish, clam</dd>
+    <dt>R · Z · D</dt><dd>Roam freely · Sleep · Hide in its den</dd>
+    <dt>T</dt><dd>Tap the glass</dd>
+    <dt>Space · S · F</dt><dd>Pause · Slow motion · Follow the octopus</dd>
+    <dt>C</dt><dd>Next camera view</dd>
+    <dt>P · L</dt><dd>Hide or show all panels · Full screen</dd>
+    <dt>M · K · V</dt><dd>Sound on or off · Take a photo · Start or stop a video (videos have no sound)</dd>
+    <dt>H</dt><dd>This card</dd>
+  </dl>
+  <button id="helpClose">Close</button>
+</div>
+
+<div id="status" class="panel">
+  <div id="doing">Waking up</div>
+  <div id="why"></div>
+  <div id="pace"></div>
+  <div id="hint">Drag the water to turn the tank, scroll to zoom. Drag food, rocks and models to move them (scroll while holding a model to resize it). Right-click to take something out. Click the water to tap on the glass.</div>
+</div>
+<div id="problem"></div>
+<script>
+  window.addEventListener('error', (event) => {
+    const box = document.getElementById('problem');
+    box.style.display = 'block';
+    box.textContent = 'Something went wrong: ' + event.message;
+  });
+</script>
+<!--SCRIPTS-->
+</body>
+</html>
