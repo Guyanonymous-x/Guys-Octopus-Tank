@@ -25,3 +25,6 @@ node build.js
 This writes `Guy's Octopus Tank.html` from `src/`; `index.html` here is a copy of it.
 
 Built with [three.js](https://threejs.org); see [THIRD-PARTY.md](THIRD-PARTY.md).
+
+## Licence
+Free for personal use and in classrooms. Not for resale, and not to be changed or built into other applications. PolyForm Strict 1.0.0: see [LICENSE.md](LICENSE.md).

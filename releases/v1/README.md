@@ -8,3 +8,4 @@ Open it in your browser; there is nothing to install.
 - Videos recorded in the app have no sound.
 - How the octopus reacts to tapping on the glass, how the Giant Pacific and the mimic move, and what the small life in
   the tank does are Claude's guesses, not researched facts.
+- Free for personal use and in classrooms. Not for resale, and not to be changed or built into other applications. PolyForm Strict 1.0.0: see LICENSE.md.
