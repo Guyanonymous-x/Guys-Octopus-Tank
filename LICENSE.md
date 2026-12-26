@@ -9,8 +9,8 @@ In short (the full text is what counts):
 - Not to be changed, built into another application or passed on as your own copy. Send people to
   https://github.com/Guyanonymous-x/Guys-Octopus-Tank instead.
 
-This covers Guy's Octopus Tank's own code. The libraries packed into the app, three.js and fflate, keep their own MIT
-licences: see THIRD-PARTY.md.
+This covers Guy's Octopus Tank's own code. The libraries packed into the app keep their own licences: three.js and
+fflate the MIT licence, and Rapier (the physics, by Dimforge) the Apache License 2.0: see THIRD-PARTY.md.
 
 ---
 

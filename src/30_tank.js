@@ -1,5 +1,10 @@
 // The tank: sand, rocks, weed, glass, and the solid shapes things bump into.
-const TANK = { width: 32, depth: 22, height: 14 };
+// The size and the water of the tank. Read it when you need it: it may change.
+const TANK = { width: 32, depth: 22, height: 14, water: 'mild' };   // water: see WATERS in 32_scenery.js
+// The sand bed under the floor the animals walk on: 2 units is about 20 cm.
+const SAND_DEPTH = 2;
+// How much bigger than the standard 32 by 22 tank it is, across the floor.
+const tankScale = () => Math.max(TANK.width / 32, TANK.depth / 22);
 
 const ROCKS = [
   { name: 'the den rock', at: [-10.6, -5.6], radii: [2.6, 3.0, 2.5], color: '#5f6a7a' },
@@ -17,17 +22,87 @@ const ROCKS = [
 // it runs each way. It is just narrower than the space between the eyes.
 const GAP = { x: 3.2, z: -2.6, half: 0.6, deep: 1.1, top: 3.8, run: 2.9 };
 
+// ---- solids that lie turned ----
+// A solid is a rounded shape: `radii` in its own frame, `entry.turn` how it lies.
+// `span` is how far it then reaches along the tank's own axes.
+const isTurned = (entry) => !!entry.turn && Math.abs(entry.turn.w) < 0.99999;
+const solidScratch = { turn: new THREE.Quaternion(), matrix: new THREE.Matrix4(), from: new THREE.Vector3(), down: new THREE.Vector3() };
+// Turns a vector from the tank's frame into the solid's own (`back` the other way).
+function intoSolid(entry, vector) { return isTurned(entry) ? vector.applyQuaternion(solidScratch.turn.copy(entry.turn).conjugate()) : vector; }
+function outOfSolid(entry, vector) { return isTurned(entry) ? vector.applyQuaternion(entry.turn) : vector; }
+function refreshSpan(entry) {
+  entry.span ??= new THREE.Vector3();
+  const { x, y, z } = entry.radii;
+  if (entry.links || !isTurned(entry)) return entry.span.copy(entry.radii);
+  const cell = solidScratch.matrix.makeRotationFromQuaternion(entry.turn).elements;
+  return entry.span.set(Math.hypot(cell[0] * x, cell[4] * y, cell[8] * z), Math.hypot(cell[1] * x, cell[5] * y, cell[9] * z),
+    Math.hypot(cell[2] * x, cell[6] * y, cell[10] * z));
+}
+// How far it reaches from its middle one particular way (`way`, a unit vector).
+function reachAlong(entry, way) {
+  const local = intoSolid(entry, solidScratch.from.copy(way));
+  return Math.hypot(local.x * entry.radii.x, local.y * entry.radii.y, local.z * entry.radii.z);
+}
+// Its width across the sand, and how far it stands above its middle, as it lies.
+const widthOf = (entry) => Math.max((entry.span ?? entry.radii).x, (entry.span ?? entry.radii).z);
+const tallOf = (entry) => (entry.span ?? entry.radii).y;
+
+// Height of the top of one solid at a spot, or -Infinity where it is not over it.
+function topOfSolid(entry, x, z) {
+  const awayX = x - entry.center.x;
+  const awayZ = z - entry.center.z;
+  if (entry.links) {
+    let top = -Infinity;
+    for (const link of entry.links) {
+      const offX = x - link.center.x;
+      const offZ = z - link.center.z;
+      const under = link.radius * link.radius - offX * offX - offZ * offZ;
+      if (under > 0) top = Math.max(top, link.center.y + Math.sqrt(under));
+    }
+    return top;
+  }
+  const radii = entry.radii;
+  if (!isTurned(entry)) {
+    const acrossX = awayX / radii.x;
+    const acrossZ = awayZ / radii.z;
+    const inside = 1 - acrossX * acrossX - acrossZ * acrossZ;
+    return inside > 0 ? entry.center.y + radii.y * Math.sqrt(inside) : -Infinity;
+  }
+  // Tipped over: where an upright line through the spot leaves the shape.
+  const from = intoSolid(entry, solidScratch.from.set(awayX, 0, awayZ)).divide(radii);
+  const up = intoSolid(entry, solidScratch.down.set(0, 1, 0)).divide(radii);
+  const along = up.lengthSq();
+  const lean = from.dot(up);
+  const inside = lean * lean - along * (from.lengthSq() - 1);
+  return inside > 0 ? entry.center.y + (Math.sqrt(inside) - lean) / along : -Infinity;
+}
+
 class World {
   constructor(scene) {
     this.scene = scene;
     this.rocks = [];
     this.pickables = [];
     this.animated = [];
-    this.buildSand();
+    this.physics = new Physics(this);
+    this.buildFittings();
     this.buildRocks();
     this.buildPlants();
+  }
+
+  // The sand, the glass, the water and the bubbles: made again when the tank changes size.
+  buildFittings() {
+    for (const object of this.fittings ?? []) {
+      object.removeFromParent();
+      object.geometry?.dispose();
+      object.material?.dispose();
+    }
+    this.pickables = this.pickables.filter((mesh) => !this.fittings?.includes(mesh));
+    this.animated = [];
+    const first = this.scene.children.length;
+    this.buildSand();
     this.buildGlass();
     this.buildBubbles();
+    this.fittings = this.scene.children.slice(first);
   }
 
   floorHeight(x, z) {
@@ -40,15 +115,14 @@ class World {
     let height = this.floorHeight(x, z);
     for (const rock of this.rocks) {
       // Quick look first: most things are nowhere near (there may be hundreds).
+      const span = rock.span ?? rock.radii;
       const awayX = x - rock.center.x;
-      if (awayX >= rock.radii.x || awayX <= -rock.radii.x) continue;
+      if (awayX >= span.x || awayX <= -span.x) continue;
       const awayZ = z - rock.center.z;
-      if (awayZ >= rock.radii.z || awayZ <= -rock.radii.z) continue;
+      if (awayZ >= span.z || awayZ <= -span.z) continue;
       if (rock === skip || rock.thing?.adrift || (rock.thing?.toy && rock.thing.small)) continue;
-      const acrossX = awayX / rock.radii.x;
-      const acrossZ = awayZ / rock.radii.z;
-      const inside = 1 - acrossX * acrossX - acrossZ * acrossZ;
-      if (inside > 0) height = Math.max(height, rock.center.y + rock.radii.y * Math.sqrt(inside));
+      const top = topOfSolid(rock, x, z);
+      if (top > height) height = top;
     }
     return height;
   }
@@ -75,18 +149,33 @@ class World {
     for (const rock of this.rocks) {
       // Hollow things have their own walls (76_openables.js), so arms can get inside.
       if (rock.thing?.shell) { if (shellCollide(rock, point, radius, contact)) touched = true; continue; }
-      const spanX = rock.radii.x + radius;
+      const span = rock.span ?? rock.radii;
       const awayX = point.x - rock.center.x;
-      if (awayX >= spanX || awayX <= -spanX) continue;
-      const spanZ = rock.radii.z + radius;
+      if (awayX >= span.x + radius || awayX <= -span.x - radius) continue;
       const awayZ = point.z - rock.center.z;
-      if (awayZ >= spanZ || awayZ <= -spanZ) continue;
-      const spanY = rock.radii.y + radius;
+      if (awayZ >= span.z + radius || awayZ <= -span.z - radius) continue;
       const awayY = point.y - rock.center.y;
-      if (awayY >= spanY || awayY <= -spanY || rock === skip) continue;
-      const acrossX = awayX / spanX;
-      const acrossY = awayY / spanY;
-      const acrossZ = awayZ / spanZ;
+      if (awayY >= span.y + radius || awayY <= -span.y - radius || rock === skip) continue;
+      if (rock.links) { // a chain or a rope: out of whichever piece it is in
+        for (const link of rock.links) {
+          const reach = link.radius + radius;
+          const out = solidScratch.from.subVectors(point, link.center);
+          const apart = out.length();
+          if (apart >= reach || apart < 1e-4) continue;
+          if (contact) { contact.hard = true; contact.solid = rock; contact.depth = reach - apart; contact.normal.copy(out).divideScalar(apart); }
+          point.copy(link.center).addScaledVector(out, reach / apart);
+          touched = true;
+        }
+        continue;
+      }
+      // Worked in the solid's own frame: it may be lying on its side.
+      const spanX = rock.radii.x + radius;
+      const spanY = rock.radii.y + radius;
+      const spanZ = rock.radii.z + radius;
+      const local = intoSolid(rock, solidScratch.from.set(awayX, awayY, awayZ));
+      const acrossX = local.x / spanX;
+      const acrossY = local.y / spanY;
+      const acrossZ = local.z / spanZ;
       const lengthSquared = acrossX * acrossX + acrossY * acrossY + acrossZ * acrossZ;
       if (lengthSquared < 1 && lengthSquared > 1e-6) {
         const grow = 1 / Math.sqrt(lengthSquared);
@@ -94,11 +183,10 @@ class World {
           contact.hard = true;
           contact.solid = rock;
           contact.depth = (grow - 1) * Math.sqrt(lengthSquared) * Math.min(spanX, spanY, spanZ);
-          contact.normal.set(acrossX / spanX, acrossY / spanY, acrossZ / spanZ).normalize();
+          outOfSolid(rock, contact.normal.set(acrossX / spanX, acrossY / spanY, acrossZ / spanZ)).normalize();
         }
-        point.set(rock.center.x + acrossX * grow * spanX,
-                  rock.center.y + acrossY * grow * spanY,
-                  rock.center.z + acrossZ * grow * spanZ);
+        outOfSolid(rock, local.set(acrossX * grow * spanX, acrossY * grow * spanY, acrossZ * grow * spanZ));
+        point.copy(rock.center).add(local);
         touched = true;
       }
     }
@@ -115,9 +203,12 @@ class World {
     toward.normalize().applyAxisAngle(AXIS_UP, turn);
     toward.y = lift;
     toward.normalize();
-    return new THREE.Vector3(rock.center.x + toward.x * rock.radii.x,
-                             rock.center.y + toward.y * rock.radii.y,
-                             rock.center.z + toward.z * rock.radii.z);
+    if (rock.links) { // the piece nearest the one asking
+      let link = rock.links[0];
+      for (const other of rock.links) if (other.center.distanceToSquared(from) < link.center.distanceToSquared(from)) link = other;
+      return link.center.clone().addScaledVector(toward, link.radius);
+    }
+    return outOfSolid(rock, intoSolid(rock, toward).multiply(rock.radii)).add(rock.center);
   }
 
   // Places the octopus may want to look into.
@@ -126,7 +217,7 @@ class World {
   }
 
   buildSand() {
-    const geometry = new THREE.PlaneGeometry(TANK.width, TANK.depth, 120, 84);
+    const geometry = new THREE.PlaneGeometry(TANK.width, TANK.depth, Math.round(TANK.width * 3.75), Math.round(TANK.depth * 3.8));
     geometry.rotateX(-Math.PI / 2);
     const position = geometry.attributes.position;
     for (let index = 0; index < position.count; index++) {
@@ -137,13 +228,11 @@ class World {
     this.scene.add(sand);
     this.pickables.push(sand);
 
-    const under = new THREE.Mesh(new THREE.BoxGeometry(TANK.width + 0.5, 1.2, TANK.depth + 0.5),
-                                 makeFlatMaterial('#8d744d', { caustics: 0 }));
-    under.position.y = -1.0;
-    this.scene.add(under);
+    this.scene.add(this.sandBank());
 
     const random = seededRandom(5);
-    const pebbles = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), makeFlatMaterial('#a89a86'), 260);
+    const count = Math.round(260 * (TANK.width * TANK.depth) / (32 * 22));
+    const pebbles = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), makeFlatMaterial('#a89a86'), count);
     const dummy = new THREE.Object3D();
     for (let index = 0; index < pebbles.count; index++) {
       const x = (random() - 0.5) * (TANK.width - 1);
@@ -158,40 +247,79 @@ class World {
     this.scene.add(pebbles);
   }
 
-  buildRocks() {
-    const outline = makeOutlineMaterial('#161b24', 0.07);
-    ROCKS.forEach((spec, order) => {
-      const center = new THREE.Vector3(spec.at[0], this.floorHeight(spec.at[0], spec.at[1]) + spec.radii[1] * 0.28, spec.at[1]);
-      const radii = new THREE.Vector3(...spec.radii);
-      const geometry = new THREE.IcosahedronGeometry(1, 3);
-      const position = geometry.attributes.position;
-      const point = new THREE.Vector3();
-      for (let index = 0; index < position.count; index++) {
-        point.fromBufferAttribute(position, index);
-        const lump = 1 + (spec.lump ?? 1) * (0.07 * Math.sin(point.x * 5.1 + order) * Math.cos(point.y * 4.3 + order * 2)
-          + 0.05 * Math.sin(point.z * 8.7 + point.x * 3.1 + order * 3));
-        point.multiplyScalar(lump).multiply(radii);
-        position.setXYZ(index, point.x, point.y, point.z);
+  // The sand seen from the side: a wall of it under each pane, as deep as the bed.
+  sandBank() {
+    const place = [];
+    const normal = [];
+    const index = [];
+    const halfWidth = TANK.width / 2;
+    const halfDepth = TANK.depth / 2;
+    const corners = [[-halfWidth, halfDepth], [halfWidth, halfDepth], [halfWidth, -halfDepth], [-halfWidth, -halfDepth]];
+    const outward = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+    corners.forEach(([fromX, fromZ], side) => {
+      const [toX, toZ] = corners[(side + 1) % 4];
+      const [faceX, faceZ] = outward[side];
+      const steps = Math.round(Math.hypot(toX - fromX, toZ - fromZ) * 3);
+      const first = place.length / 3;
+      for (let step = 0; step <= steps; step++) {
+        const x = lerp(fromX, toX, step / steps);
+        const z = lerp(fromZ, toZ, step / steps);
+        place.push(x, this.floorHeight(x, z), z, x, -SAND_DEPTH, z);
+        normal.push(faceX, 0, faceZ, faceX, 0, faceZ);
+        if (step === steps) continue;
+        const at = first + step * 2;
+        index.push(at, at + 1, at + 2, at + 2, at + 1, at + 3);
       }
-      geometry.computeVertexNormals(); // facets, for the carved cel look
-      const mesh = new THREE.Mesh(geometry, makeFlatMaterial(spec.color, { accent: '#8c95a0', speckle: 2.6, caustics: 0.8 }));
-      mesh.position.copy(center);
-      this.scene.add(mesh);
-      this.pickables.push(mesh);
-
-      const rim = geometry.clone();
-      const smoothNormals = rim.attributes.normal;
-      for (let index = 0; index < smoothNormals.count; index++) {
-        point.fromBufferAttribute(rim.attributes.position, index).divide(radii).normalize();
-        smoothNormals.setXYZ(index, point.x, point.y, point.z);
-      }
-      fillAttribute(rim, 'thick', 1, () => 1);
-      const rimMesh = new THREE.Mesh(rim, outline);
-      rimMesh.position.copy(center);
-      this.scene.add(rimMesh);
-
-      this.rocks.push({ name: spec.name, center, radii, mesh, rim: rimMesh, novelty: 0.3 });
     });
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(place, 3));
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+    geometry.setIndex(index);
+    const bank = new THREE.Mesh(geometry, makeFlatMaterial('#a58a5c', { accent: '#8d744d', speckle: 4.2, caustics: 0, side: THREE.DoubleSide }));
+    bank.name = 'sand bank';
+    return bank;
+  }
+
+  buildRocks() {
+    ROCKS.forEach((spec, order) => this.makeRock(spec, order));
+  }
+
+  // One of the tank's own rocks, standing on the sand.
+  makeRock(spec, order) {
+    const outline = this.rockOutline ??= makeOutlineMaterial('#161b24', 0.07);
+    const center = new THREE.Vector3(spec.at[0], this.floorHeight(spec.at[0], spec.at[1]) + spec.radii[1] * 0.28, spec.at[1]);
+    const radii = new THREE.Vector3(...spec.radii);
+    const geometry = new THREE.IcosahedronGeometry(1, 3);
+    const position = geometry.attributes.position;
+    const point = new THREE.Vector3();
+    for (let index = 0; index < position.count; index++) {
+      point.fromBufferAttribute(position, index);
+      const lump = 1 + (spec.lump ?? 1) * (0.07 * Math.sin(point.x * 5.1 + order) * Math.cos(point.y * 4.3 + order * 2)
+        + 0.05 * Math.sin(point.z * 8.7 + point.x * 3.1 + order * 3));
+      point.multiplyScalar(lump).multiply(radii);
+      position.setXYZ(index, point.x, point.y, point.z);
+    }
+    geometry.computeVertexNormals(); // facets, for the carved cel look
+    const mesh = new THREE.Mesh(geometry, makeFlatMaterial(spec.color, { accent: '#8c95a0', speckle: 2.6, caustics: 0.8 }));
+    mesh.position.copy(center);
+    this.scene.add(mesh);
+    this.pickables.push(mesh);
+
+    const rim = geometry.clone();
+    const smoothNormals = rim.attributes.normal;
+    for (let index = 0; index < smoothNormals.count; index++) {
+      point.fromBufferAttribute(rim.attributes.position, index).divide(radii).normalize();
+      smoothNormals.setXYZ(index, point.x, point.y, point.z);
+    }
+    fillAttribute(rim, 'thick', 1, () => 1);
+    const rimMesh = new THREE.Mesh(rim, outline);
+    rimMesh.position.copy(center);
+    this.scene.add(rimMesh);
+
+    const entry = { name: spec.name, center, radii, turn: mesh.quaternion, mesh, rim: rimMesh, novelty: 0.3 };
+    this.rocks.push(entry);
+    this.physics.addRock(entry);
+    return entry;
   }
 
   // Puts a rock or model down at a new spot (you dragged it).
@@ -199,12 +327,15 @@ class World {
     rock.center.x = clamp(x, -TANK.width / 2 + rock.radii.x * 0.6, TANK.width / 2 - rock.radii.x * 0.6);
     rock.center.z = clamp(z, -TANK.depth / 2 + rock.radii.z * 0.6, TANK.depth / 2 - rock.radii.z * 0.6);
     if (rock.thing) return;
-    rock.center.y = this.floorHeight(rock.center.x, rock.center.z) + rock.radii.y * 0.28;
+    // One you have hold of rides over whatever it passes, so it can be set on top.
+    rock.center.y = rock.dragged ? this.surfaceHeight(rock.center.x, rock.center.z, rock) + tallOf(rock) + 0.4
+      : this.floorHeight(rock.center.x, rock.center.z) + rock.radii.y * 0.28;
     rock.mesh.position.copy(rock.center);
     rock.rim.position.copy(rock.center);
   }
 
   removeRock(rock) {
+    this.physics.remove(rock);
     this.rocks = this.rocks.filter((entry) => entry !== rock);
     this.pickables = this.pickables.filter((mesh) => mesh !== rock.mesh);
     if (rock.thing) return;
@@ -261,9 +392,9 @@ class World {
       this.scene.add(mesh);
     };
     for (const sideX of [-1, 1]) {
-      for (const sideZ of [-1, 1]) bar(0.35, TANK.height + 1.6, 0.35, sideX * halfWidth, TANK.height / 2 - 0.8, sideZ * halfDepth);
+      for (const sideZ of [-1, 1]) bar(0.35, TANK.height + SAND_DEPTH + 0.4, 0.35, sideX * halfWidth, (TANK.height - SAND_DEPTH - 0.4) / 2, sideZ * halfDepth);
     }
-    for (const y of [-0.45, TANK.height]) {
+    for (const y of [-SAND_DEPTH - 0.2, TANK.height]) {
       for (const sideZ of [-1, 1]) bar(TANK.width + 0.8, 0.35, 0.35, 0, y, sideZ * halfDepth);
       for (const sideX of [-1, 1]) bar(0.35, 0.35, TANK.depth + 0.8, sideX * halfWidth, y, 0);
     }
@@ -293,7 +424,7 @@ class World {
       fragmentShader: `
         uniform float time; uniform vec3 ambient; varying vec2 vUv;
         void main() {
-          vec2 point = vUv * vec2(32.0, 22.0);
+          vec2 point = vUv * vec2(${TANK.width.toFixed(1)}, ${TANK.depth.toFixed(1)});
           float wave = sin(point.x * 1.1 + time * 1.2 + sin(point.y * 0.7 + time * 0.8))
                      + sin(point.y * 1.4 - time * 0.9 + sin(point.x * 0.5));
           float line = smoothstep(1.35, 1.6, wave);
@@ -309,7 +440,7 @@ class World {
     const glint = new THREE.MeshBasicMaterial({ color: '#cdeeff', transparent: true, opacity: 0.07, depthWrite: false });
     for (const [x, width] of [[-12.4, 0.9], [-11, 0.25], [13.2, 0.5]]) {
       const streak = new THREE.Mesh(new THREE.PlaneGeometry(width, TANK.height * 0.92), glint);
-      streak.position.set(x, TANK.height * 0.5, halfDepth);
+      streak.position.set(x * TANK.width / 32, TANK.height * 0.5, halfDepth);
       streak.rotation.z = -0.16;
       this.scene.add(streak);
     }
@@ -328,8 +459,8 @@ class World {
     this.animated.push((time) => {
       seeds.forEach((bubble, index) => {
         const rise = (bubble.offset + time * (0.09 + bubble.size * 0.5)) % 1;
-        dummy.position.set(13.6 + Math.sin(rise * 17 + bubble.spin) * 0.3, rise * (TANK.height - 0.6),
-                           -8.0 + Math.cos(rise * 13 + bubble.spin) * 0.3);
+        dummy.position.set(TANK.width / 2 - 2.4 + Math.sin(rise * 17 + bubble.spin) * 0.3, rise * (TANK.height - 0.6),
+                           3 - TANK.depth / 2 + Math.cos(rise * 13 + bubble.spin) * 0.3);
         dummy.scale.setScalar(bubble.size * (0.7 + rise * 0.6));
         dummy.updateMatrix();
         bubbles.setMatrixAt(index, dummy.matrix);
@@ -338,8 +469,9 @@ class World {
     });
 
     // Specks drifting in the water.
-    const specks = new Float32Array(500 * 3);
-    for (let index = 0; index < 500; index++) {
+    const drifting = Math.round(500 * tankScale() ** 2);
+    const specks = new Float32Array(drifting * 3);
+    for (let index = 0; index < drifting; index++) {
       specks.set([(random() - 0.5) * TANK.width, random() * TANK.height, (random() - 0.5) * TANK.depth], index * 3);
     }
     const speckGeometry = new THREE.BufferGeometry();

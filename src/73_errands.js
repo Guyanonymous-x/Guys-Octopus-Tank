@@ -11,13 +11,23 @@ Object.assign(WHY, {
 });
 
 const DEN_AT = { x: -7.4, z: -3.4 };          // in front of the two den rocks
-const denSpot = (world) => new THREE.Vector3(DEN_AT.x, world.floorHeight(DEN_AT.x, DEN_AT.z), DEN_AT.z);
+// Where else an octopus makes its den when the first place is taken.
+const DEN_PLACES = [DEN_AT, { x: 8, z: -0.8 }, { x: -7, z: 5 }, { x: 9.8, z: 5.2 }, { x: 1, z: -5.8 }, { x: -2.5, z: 6.5 }];
+// Each octopus has its own place (`denAt`); a lone one has the first.
+const denSpot = (world, octopus = null) => {
+  const at = octopus?.denAt ?? DEN_AT;
+  return new THREE.Vector3(at.x, world.floorHeight(at.x, at.z), at.z);
+};
 
-// Where the wall stones go: an arc round the den, on the side away from its rocks.
-function denSlots(world, den) {
+// Where the wall stones go: an arc round the den, on the side away from its rocks,
+// or across the mouth of the hide it dens in (creatures/octopus/30_den.js).
+function denSlots(world, den, at = DEN_AT) {
+  const centre = at.door ?? at;
+  const reach = at.reach ?? den.radius;
+  const spread = at.spread ?? 1.75;
   return Array.from({ length: den.stones }, (unused, index) => {
-    const angle = Math.atan2(0.5, 1) + lerp(-1.75, 1.75, den.stones > 1 ? index / (den.stones - 1) : 0.5);
-    const spot = new THREE.Vector3(DEN_AT.x + Math.sin(angle) * den.radius, 0, DEN_AT.z + Math.cos(angle) * den.radius);
+    const angle = (at.face ?? Math.atan2(0.5, 1)) + lerp(-spread, spread, den.stones > 1 ? index / (den.stones - 1) : 0.5);
+    const spot = new THREE.Vector3(centre.x + Math.sin(angle) * reach, 0, centre.z + Math.cos(angle) * reach);
     spot.y = world.floorHeight(spot.x, spot.z);
     return spot;
   });
@@ -26,7 +36,7 @@ function denSlots(world, den) {
 // Where a thing is held while being carried: in front and a little under.
 function carryPoint(world, octopus, entry, ahead) {
   const spot = octopus.forward(new THREE.Vector3()).multiplyScalar(ahead).add(octopus.position);
-  spot.y = world.surfaceHeight(spot.x, spot.z) + entry.radii.y + 0.3;
+  spot.y = world.surfaceHeight(spot.x, spot.z) + tallOf(entry) + 0.3;
   return spot;
 }
 
@@ -72,7 +82,7 @@ Object.assign(BEHAVIOURS, {
       const step = (stage) => { plan.stage = stage; plan.clock = 0; };
       if (plan.stage === 'go') {
         octopus.focus.copy(entry.center);
-        if (flatGap(entry.center, octopus.position) < Math.max(entry.radii.x, entry.radii.z) + 2.8 && octopus.mode !== 'land' && !entry.thing.falling) {
+        if (flatGap(entry.center, octopus.position) < widthOf(entry) + 2.8 && octopus.mode !== 'land' && !entry.thing.falling) {
           octopus.settle();
           octopus.grasp(entry, 3);
           step('pick');
@@ -82,7 +92,7 @@ Object.assign(BEHAVIOURS, {
       if (!octopus.grasped) return true;
       const under = () => {
         octopus.openFront = 0.8;
-        octopus.raise = clamp(entry.radii.y * 2 - 0.6, 0.3, 2.2);
+        octopus.raise = clamp(tallOf(entry) * 2 - 0.6, 0.3, 2.2);
         octopus.holdAt(carryPoint(brain.world, octopus, entry, 0.8), dt, 7);
       };
       if (plan.stage === 'pick') {
@@ -123,7 +133,7 @@ Object.assign(BEHAVIOURS, {
       plan.clock += dt;
       if (brain.left <= 0) return true;
       const step = (stage) => { plan.stage = stage; plan.clock = 0; };
-      const den = denSpot(brain.world);
+      const den = denSpot(brain.world, brain.octopus);
       const entry = plan.entry;
       // Empty-armed, it stands as usual.
       if (['next', 'fetch', 'home'].includes(plan.stage)) Object.assign(octopus, { raise: 0, openFront: 0, faceOn: false });
@@ -145,7 +155,7 @@ Object.assign(BEHAVIOURS, {
         if (brain.lost(entry)) { step('next'); return false; }
         octopus.focus.copy(entry.center);
         brain.say('Going to fetch a stone for its den', WHY.den);
-        if (flatGap(entry.center, octopus.position) < Math.max(entry.radii.x, entry.radii.z) + 2.8 && octopus.mode !== 'land') {
+        if (flatGap(entry.center, octopus.position) < widthOf(entry) + 2.8 && octopus.mode !== 'land') {
           octopus.settle();
           octopus.grasp(entry, 3);
           step('pick');
@@ -180,7 +190,8 @@ Object.assign(BEHAVIOURS, {
           brain.say('Carrying a stone back to its den', WHY.den);
           if (flatGap(stand, octopus.position) < 1.2 || plan.clock > 22) { octopus.settle(); step('place'); }
         } else if (plan.stage === 'place') {
-          octopus.holdAt(new THREE.Vector3(slot.x, slot.y + entry.radii.y * 0.92, slot.z), dt, 4);
+          // On whatever is already there: a wall may be two stones high in places.
+          octopus.holdAt(new THREE.Vector3(slot.x, brain.world.surfaceHeight(slot.x, slot.z, entry) + tallOf(entry) * 0.92, slot.z), dt, 4);
           brain.say('Setting the stone into the wall', WHY.den);
           if (plan.clock > 1.6) {
             octopus.ungrasp();
@@ -220,7 +231,7 @@ Object.assign(BEHAVIOURS, {
 
       if (plan.stage === 'go') {
         octopus.focus.copy(entry.center);
-        if (flatGap(entry.center, octopus.position) < Math.max(entry.radii.x, entry.radii.z) + 2.8 && octopus.mode !== 'land' && !thing.falling) {
+        if (flatGap(entry.center, octopus.position) < widthOf(entry) + 2.8 && octopus.mode !== 'land' && !thing.falling) {
           octopus.settle();
           step('look');
         } else if (!thing.falling) goTo(brain, standBeside(brain.world, octopus, entry, 1.6));
@@ -232,6 +243,7 @@ Object.assign(BEHAVIOURS, {
         const got = plan.got;
         if (got?.isFood) {
           if (!got.present) return true;
+          if (brain.wants && !brain.wants(got)) { got.ignoreFor = 30; brain.tell(`It does not eat the ${got.label}, so it leaves it.`); return true; }
           if (octopus.hunger <= 0.15) { got.ignoreFor = 30; brain.tell(`It is full, so it leaves the ${got.label}.`); return true; }
           brain.begin('hunt', got);
           octopus.catchFood(got);
@@ -356,7 +368,7 @@ Object.assign(Brain.prototype, {
     const stones = this.world.rocks.filter((entry) => entry.thing?.toy?.stone);
     const taken = new Set();
     const empty = [];
-    for (const slot of denSlots(this.world, den)) {
+    for (const slot of denSlots(this.world, den, this.octopus.denAt)) {
       const stone = stones.find((entry) => !taken.has(entry) && !entry.thing.carried && flatGap(entry.center, slot) < 0.95);
       if (stone) taken.add(stone);
       else empty.push(slot);
@@ -369,7 +381,7 @@ Object.assign(Brain.prototype, {
   // A stone that is part of the den wall: it leaves those where they are.
   inWall(entry) {
     return !!entry.thing?.toy?.stone
-      && denSlots(this.world, this.octopus.profile.den).some((slot) => flatGap(entry.center, slot) < 0.95);
+      && denSlots(this.world, this.octopus.profile.den, this.octopus.denAt).some((slot) => flatGap(entry.center, slot) < 0.95);
   },
 
   // Something to carry: a loose thing on the sand, but not one already in the wall.

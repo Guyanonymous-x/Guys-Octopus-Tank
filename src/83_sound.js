@@ -91,6 +91,10 @@ class TankSound {
 
   play(name) {
     if (!this.context || this.muted) return;
+    if (name === 'knock') {                    // several animals hear the same tap
+      if (this.context.currentTime - (this.knockedAt ?? -1) < 0.05) return;
+      this.knockedAt = this.context.currentTime;
+    }
     this.played[name] = (this.played[name] ?? 0) + 1;
     if (name === 'bubble') { const pitch = 380 + Math.random() * 500; this.note(pitch, pitch * 2.2, 0.06, 0.025); }
     else if (name === 'plop') { this.hiss('bandpass', 1400, 400, 0.22, 0.5); this.note(260, 620, 0.12, 0.12, 0.05); }
@@ -103,26 +107,29 @@ class TankSound {
   }
 
   // Called each frame: compares the tank with how it was, and plays what changed.
-  listen(octopus, things) {
+  // `movers`: the animals' bodies (or one of them).
+  listen(movers, things) {
+    const animals = [movers].flat();
     const now = {
       food: things.food.length,
-      stage: octopus.meal?.stage ?? '',
+      stages: animals.map((animal) => animal.meal?.stage ?? ''),
       ink: things.ink.blobs.length,
-      pulse: octopus.pulse,
+      pulses: animals.map((animal) => animal.pulse ?? 0),
       lamp: things.feeding.signals,
-      octopus,
+      animals,
     };
     const was = this.seen;
     this.seen = now;
-    if (!this.context || !was || was.octopus !== octopus) return;
+    if (!this.context || !was || was.animals.length !== animals.length || was.animals.some((animal, place) => animal !== animals[place])) return;
     if (now.food > was.food) this.play('plop');
     if (now.ink > was.ink) this.play('ink');
-    if (now.pulse > 0.6 && was.pulse <= 0.6) this.play('jet');
+    if (now.pulses.some((pulse, place) => pulse > 0.6 && was.pulses[place] <= 0.6)) this.play('jet');
     if (now.lamp > was.lamp) this.play('chime');
-    if (now.stage !== was.stage) {
-      if (now.stage === 'drill') this.play('scrape');
-      else if (['bite', 'gape', 'eat', 'legs', 'discard'].includes(now.stage)) this.play('crunch');
-    }
+    now.stages.forEach((stage, place) => {
+      if (stage === was.stages[place]) return;
+      if (stage === 'drill') this.play('scrape');
+      else if (['bite', 'gape', 'eat', 'legs', 'discard'].includes(stage)) this.play('crunch');
+    });
     if (this.context.currentTime >= this.nextBubble) {
       this.nextBubble = this.context.currentTime + 0.08 + Math.random() * 0.5;
       this.play('bubble');

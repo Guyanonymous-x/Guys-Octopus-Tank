@@ -26,7 +26,7 @@ Object.assign(Octopus.prototype, {
     let nearest = 1.6;
     for (const entry of this.world.rocks) {
       if (entry.thing?.carried || entry.thing?.adrift) continue;
-      const gap = Math.hypot(entry.center.x - this.position.x, entry.center.z - this.position.z) - Math.max(entry.radii.x, entry.radii.z);
+      const gap = Math.hypot(entry.center.x - this.position.x, entry.center.z - this.position.z) - widthOf(entry);
       if (gap < nearest) { best = entry; nearest = gap; }
     }
     if (best) return { name: best.name, colour: colourOf(best) };

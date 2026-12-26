@@ -80,8 +80,11 @@ function pushFromSlab(point, radius, piece, normal) {
 
 // From the model's own units to the tank, and back.
 function toWorld(thing, local, out = new THREE.Vector3()) {
-  return out.copy(local).sub(thing.middle).multiplyScalar(thing.size * thing.base)
-    .applyQuaternion(thing.group.quaternion).add(thing.group.position);
+  out.copy(local).sub(thing.middle).multiplyScalar(thing.size * thing.base);
+  // A jointed thing bends: its way in goes with its middle piece.
+  const link = thing.soft && thing.entry.links?.[Math.floor(thing.entry.links.length / 2)];
+  return link ? out.applyQuaternion(link.turn).add(link.center)
+    : out.applyQuaternion(thing.group.quaternion).add(thing.group.position);
 }
 function toLocal(thing, world, out = new THREE.Vector3()) {
   return out.copy(world).sub(thing.group.position).applyQuaternion(thing.inverse)
@@ -152,12 +155,13 @@ Model.prototype.update = function (dt, octopus) {
     if (!this.carried && !this.dragged) {             // it rolls out beside it
       const out = this.entry.center.clone().sub(holder.entry.center).setY(0);
       if (out.lengthSq() < 0.01) out.set(0, 0, 1);
-      this.entry.center.addScaledVector(out.normalize(), holder.entry.radii.x + this.entry.radii.x);
+      out.normalize();
+      this.entry.center.addScaledVector(out, reachAlong(holder.entry, out) + widthOf(this.entry));
       this.falling = true;
     }
   }
   plainModelUpdate.call(this, dt, octopus);
-  if (this.covering) this.tumble.copy(FLIPPED);       // turned over something, and left there
+  if (this.covering) this.tumble.copy(this.turnFor(FLIPPED)); // turned over something, and left there
   if (this.box?.how === 'lidpot' && !this.box.open) poseLid(this, this.box.progress);
   if (this.steadyFor > 0) { this.steadyFor -= dt; this.velocity.multiplyScalar(Math.exp(-6 * dt)); }
   if (this.shell) this.draw();
@@ -232,6 +236,26 @@ Object.assign(Things.prototype, {
   },
 });
 
+// By your hand: the lid off, or back on.
+Things.prototype.toggleLid = function (model) {
+  if (!model.toy?.lid || model.toy.puzzle || model.box) return false;
+  if (model.lidOff) { this.seatLid(model); return true; }
+  const at = toWorld(model, model.parts.lid.position);
+  const lid = this.takeLid(model, at.setY(at.y + 0.5).add(new THREE.Vector3(0, 0, 0.5)));
+  lid.falling = true;
+  return true;
+};
+// A loose lid let go over its own jar or bottle goes back on.
+Things.prototype.seatIfOver = function (lid) {
+  const holder = lid.lidOf;
+  if (!holder || holder.lidOff !== lid || !this.world.rocks.includes(holder.entry)) return false;
+  const seat = toWorld(holder, holder.parts.lid.position);
+  const flat = Math.hypot(lid.entry.center.x - seat.x, lid.entry.center.z - seat.z);
+  if (flat > 0.35 + holder.entry.radii.x * 0.4 || Math.abs(lid.entry.center.y - seat.y) > 2.5) return false;
+  this.seatLid(holder);
+  return true;
+};
+
 // Food hidden in a lidded toy is got at by unscrewing it, and the lid ends up loose.
 const plainShutIn = Things.prototype.shutIn;
 Things.prototype.shutIn = function (model, kind, alive) {
@@ -250,7 +274,7 @@ Things.prototype.openBox = function (model, toward) {
     const lid = this.takeLid(model, lidSpot(model));
     // Down beside it, not back on top.
     const side = model.entry.center.clone().sub(toward).setY(0).normalize().applyAxisAngle(AXIS_UP, Math.PI / 2);
-    lid.entry.center.copy(model.entry.center).addScaledVector(side, model.entry.radii.x + lid.entry.radii.x + 0.3).setY(model.entry.center.y + 0.6);
+    lid.entry.center.copy(model.entry.center).addScaledVector(side, reachAlong(model.entry, side) + lid.entry.radii.x + 0.3).setY(model.entry.center.y + 0.6);
     lid.home.copy(lid.entry.center);
     lid.draw();
   }
@@ -338,9 +362,10 @@ Object.assign(toyCalled('ring'), {
   mouth: [way([0, 0.3, 0], [0, -0.35, 0], 0.4)],
 });
 
+// The chain is five jointed links (36_toys.js), so the links themselves are its
+// walls. An arm tip can still be threaded through the middle ring.
 Object.assign(toyCalled('chain'), {
   hollow: 'side',
-  shell: [0, 1, 2, 3, 4].map((place) => turned([[0.28, 0]], 0.14, { at: [(place - 2) * 0.44, 0, 0], axis: place % 2 ? 'y' : 'z' })),
   mouth: [way([0, 0, 0.3], [0, 0, -0.25], 0.2)],
 });
 
@@ -401,8 +426,12 @@ Object.assign(puzzleCalled('tube'), {
 
 // ---- what kind of thing is it ----
 const lidOn = (entry) => !!entry.thing.toy?.lid && !entry.thing.toy.puzzle && !entry.thing.lidOff && !entry.thing.box;
-const canReachInto = (thing) => !!thing.toy?.mouth && !(thing.toy.lid && !thing.toy.puzzle && !thing.lidOpen) && !(thing.box && !thing.box.open);
-const opensUp = (thing) => canReachInto(thing) && thing.toy.mouth[0].at.y > thing.toy.mouth[0].deep.y;
+// Nothing gets into a mouth that is pressed down on the sand.
+const canReachInto = (thing) => !!thing.toy?.mouth && !(thing.toy.lid && !thing.toy.puzzle && !thing.lidOpen) && !(thing.box && !thing.box.open)
+  && thing.toy.mouth.some((mouth) => mouthFaces(thing, mouth) > -0.7);
+// Which way a way in faces, as the thing lies now (1 straight up, -1 into the sand).
+const mouthFaces = (thing, mouth) => toWorld(thing, mouth.at).sub(toWorld(thing, mouth.deep)).normalize().y;
+const opensUp = (thing) => canReachInto(thing) && !thing.soft && mouthFaces(thing, thing.toy.mouth[0]) > 0.75;
 const lidLoose = (entry) => !!entry.thing.lidOff && entry.thing.world.rocks.includes(entry.thing.lidOff.entry);
 const sunk = (entry) => entry.thing.buoyancy === 'sink';
 const smallLoose = (entry) => entry.thing.size3 < 0.62 && !entry.thing.box && !entry.thing.stowedIn && !entry.thing.toy?.isLid;
@@ -435,10 +464,11 @@ function reachSpot(brain, entry) {
   if (opensUp(thing)) return standBeside(brain.world, brain.octopus, entry, 1.4);
   const mouth = thing.toy.mouth[0];
   const axis = toWorld(thing, mouth.at).sub(toWorld(thing, mouth.deep)).setY(0).normalize();
+  if (axis.lengthSq() < 0.5) axis.set(1, 0, 0);   // the way in faces up or down: any side will do
   const side = new THREE.Vector3(axis.z, 0, -axis.x);
   if (side.dot(brain.octopus.position.clone().sub(entry.center)) < 0) side.negate();
-  const spot = entry.center.clone().addScaledVector(side, Math.min(entry.radii.x, entry.radii.z) + 0.9);
-  if (thing.toy.mouth.length === 1) spot.addScaledVector(axis, entry.radii.x);
+  const spot = entry.center.clone().addScaledVector(side, reachAlong(entry, side) + 0.9);
+  if (thing.toy.mouth.length === 1) spot.addScaledVector(axis, reachAlong(entry, axis));
   spot.x = clamp(spot.x, -TANK.width / 2 + 2.6, TANK.width / 2 - 2.6);
   spot.z = clamp(spot.z, -TANK.depth / 2 + 2.6, TANK.depth / 2 - 2.6);
   spot.y = brain.world.floorHeight(spot.x, spot.z);
@@ -508,7 +538,7 @@ function approach(brain, entry, plan) {
     const gap = octopus.position.distanceTo(entry.center);
     return gap < 3.6 || (plan.clock > 9 && gap < 6);
   }
-  if (flatGap(entry.center, octopus.position) < Math.max(entry.radii.x, entry.radii.z) + 2.8 && octopus.mode !== 'land' && octopus.mode !== 'swim') {
+  if (flatGap(entry.center, octopus.position) < widthOf(entry) + 2.8 && octopus.mode !== 'land' && octopus.mode !== 'swim') {
     octopus.settle();
     return true;
   }
@@ -610,8 +640,8 @@ Object.assign(BEHAVIOURS, {
           if (plan.anchor) { plan.lid.letGo(); letGoArm(plan.arm); step('watch'); return false; }
           plan.lid.carried = true;
           const side = entry.center.clone().sub(octopus.position).setY(0).normalize().applyAxisAngle(AXIS_UP, Math.PI / 2);
-          plan.to = entry.center.clone().addScaledVector(side, entry.radii.x + plan.lid.entry.radii.x + 0.3);
-          plan.to.y = brain.world.floorHeight(plan.to.x, plan.to.z) + plan.lid.entry.radii.y;
+          plan.to = entry.center.clone().addScaledVector(side, reachAlong(entry, side) + plan.lid.entry.radii.x + 0.3);
+          plan.to.y = brain.world.floorHeight(plan.to.x, plan.to.z) + tallOf(plan.lid.entry);
           step('aside');
         }
       } else if (plan.stage === 'aside') {
@@ -778,7 +808,7 @@ Object.assign(BEHAVIOURS, {
       } else {
         if (!octopus.grasped) return true;
         const above = toWorld(thing, mouths[0].at);
-        above.y += plan.found.radii.y + 0.3;
+        above.y += tallOf(plan.found) + 0.3;
         octopus.holdAt(plan.clock < 1.6 ? above : inFront(octopus, plan.found, 0.3, 1), dt, 4);
         brain.say(`It has found ${plan.found.name} in there and brings it out`, WHY.peek);
         if (plan.clock > 3.4) return true;
@@ -814,7 +844,7 @@ Object.assign(BEHAVIOURS, {
       plan.clock += dt;
       if (brain.lost(first) || brain.lost(second) || brain.left <= 0) return true;
       const apart = flatGap(first.center, second.center);
-      const room = Math.max(first.radii.x, first.radii.z) + Math.max(second.radii.x, second.radii.z);
+      const room = widthOf(first) + widthOf(second);
       if (plan.stage === 'go') {
         // Far apart: it brings the one it can lift over to the other first.
         if (apart > room + 3.4 && canLift(second, octopus)) { step('fetch'); return false; }
@@ -849,7 +879,7 @@ Object.assign(BEHAVIOURS, {
       if (plan.stage === 'beside') {
         const side = first.center.clone().sub(octopus.position).setY(0).normalize().applyAxisAngle(AXIS_UP, Math.PI / 2);
         const spot = first.center.clone().addScaledVector(side, room + 0.3);
-        spot.y = brain.world.floorHeight(spot.x, spot.z) + second.radii.y * 0.92;
+        spot.y = brain.world.floorHeight(spot.x, spot.z) + tallOf(second) * 0.92;
         octopus.holdAt(spot, dt, 4);
         brain.say(`Setting ${second.name} down beside ${first.name}`, WHY.compare);
         if (plan.clock > 1.6) { octopus.ungrasp(); step('go'); }
@@ -957,7 +987,7 @@ function playPutting(brain, dt, step, say, next) {
   const leave = kind === 'pipe' ? mouths[plan.round % 2] : mouths[0];
   const above = () => {
     const spot = toWorld(thing, enter.at);
-    if (kind !== 'pipe') spot.y += toy.radii.y + 0.35;
+    if (kind !== 'pipe') spot.y += tallOf(toy) + 0.35;
     return spot;
   };
   octopus.focus.copy(plan.stage === 'carry' ? holder.center : toy.center);
@@ -1009,7 +1039,8 @@ function playPutting(brain, dt, step, say, next) {
     const from = toWorld(thing, enter.at);
     const to = toWorld(thing, leave.at);
     // Out past the end, so that it comes to rest on the sand and not on the pipe.
-    const past = to.clone().sub(holder.center).setY(0).normalize().multiplyScalar(holder.radii.x + toy.radii.x + 0.1).add(holder.center);
+    const beyond = to.clone().sub(holder.center).setY(0).normalize();
+    const past = beyond.clone().multiplyScalar(reachAlong(holder, beyond) + widthOf(toy) + 0.1).add(holder.center);
     past.y = to.y;
     const part = smooth(0, 3.2, clock);
     octopus.holdAt(part < 0.8 ? from.lerp(to, part / 0.8) : to.lerp(past, (part - 0.8) / 0.2), dt, 8);
@@ -1037,20 +1068,20 @@ function playHiding(brain, dt, step, say, next) {
     if (!octopus.grasped) return true;
     octopus.focus.copy(toy.center);
     octopus.holdAt(carryPoint(brain.world, octopus, holder, 0.8).setY(ground() + 2), dt, 6);
-    shell.tumble.slerp(FLIPPED, ease(3, dt));
+    shell.tumble.slerp(shell.turnFor(FLIPPED), ease(3, dt));
     say(`turning the shell over and taking it to the ${name}`);
     if (flatGap(toy.center, octopus.position) < 3 || plan.clock > 30) { octopus.settle(); step('cover'); }
     else goTo(brain, standBeside(brain.world, octopus, toy, 1.6), 'carry');
   } else if (plan.stage === 'cover') {
     if (!octopus.grasped) return true;
     octopus.focus.copy(toy.center);
-    shell.tumble.slerp(FLIPPED, ease(6, dt));
-    const down = new THREE.Vector3(toy.center.x, ground() + holder.radii.y * 0.95, toy.center.z);
+    shell.tumble.slerp(shell.turnFor(FLIPPED), ease(6, dt));
+    const down = new THREE.Vector3(toy.center.x, ground() + tallOf(holder) * 0.95, toy.center.z);
     octopus.holdAt(clock < 1.2 ? down.clone().setY(down.y + 1.2) : down, dt, 5);
     say(`putting the shell down over the ${name}`);
     if (clock > 2.6) {
       shell.covering = true;
-      shell.tumble.copy(FLIPPED);
+      shell.tumble.copy(shell.turnFor(FLIPPED));
       shell.draw();
       stow(toy.thing, shell, toLocal(shell, toy.center));
       octopus.ungrasp();
@@ -1068,9 +1099,10 @@ function playHiding(brain, dt, step, say, next) {
       toy.thing.falling = true;
     }
     octopus.focus.copy(toy.center);
+    shell.tumble.slerp(shell.turnFor(UNTURNED), ease(3, dt)); // and rolls it the right way up again
     const side = toy.center.clone().sub(octopus.position).setY(0).normalize().applyAxisAngle(AXIS_UP, Math.PI / 2);
     const spot = toy.center.clone().addScaledVector(side, 1.6);
-    spot.y = ground() + (clock < 1.5 ? 2.2 : holder.radii.y * 0.92);
+    spot.y = ground() + (clock < 1.5 ? 2.2 : tallOf(holder) * 0.92);
     octopus.holdAt(spot, dt, 4);
     say(`lifting the shell: there is the ${name}`);
     if (clock > 2.6) {
@@ -1261,7 +1293,7 @@ for (const profile of OCTOPUS_PROFILES.values()) {
     button.id = `do-${name}`;
     button.textContent = label;
     button.title = title;
-    button.addEventListener('click', () => window.tank.brain.tryNow(name));
+    button.addEventListener('click', () => window.tank.brain?.tryNow(name));
     row.append(button);
   }
   panel.insertBefore(heading, before);

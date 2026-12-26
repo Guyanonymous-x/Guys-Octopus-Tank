@@ -1,19 +1,12 @@
 // Hunting and eating: how the octopus catches each kind of food and what it then
 // does with it. These are added to Octopus (see 60_octopus.js).
 
-// The stages of a meal, by food, and by whether it was alive when caught.
-const MEALS = {
-  clam: { live: ['gather', 'pull', 'gape', 'scoop', 'discard'], dead: ['gather', 'scoop', 'discard'] },
-  crab: { live: ['gather', 'bite', 'legs', 'shell', 'discard'], dead: ['feel', 'legs', 'shell', 'discard'] },
-  shrimp: { live: ['bite', 'pass', 'eat'], dead: ['feel', 'pass', 'eat'] },
-  fish: { live: ['bite', 'pass', 'eat'], dead: ['feel', 'pass', 'eat'] },
-};
+// The stages of each food's meal are in its own file in src/food (`meals`).
 // Seconds for each stage (`pass` and `eat` go by the arm and the food instead).
 const STAGE_SECONDS = { gather: 1.6, pull: 7, drill: 9, gape: 2.4, scoop: 7, bite: 3, legs: 10, shell: 5, discard: 2, feel: 1.8 };
 // How often pulling alone opens a clam. The app's own choice, not a measured figure.
 const PULL_WINS = 0.35;
 // A clam or a crab is worked on in front of the body, where you can see it.
-const WORKED_IN_FRONT = new Set(['clam', 'crab']);
 const BENCH_REACH = 3.6;
 // Drilling is done with the mouth, under the middle of the arms. It raises its
 // body this much higher so the clam can still be seen there.
@@ -105,7 +98,7 @@ Object.assign(Octopus.prototype, {
   // ---- catching ----
 
   catchFood(food) {
-    if (this.meal || !food.present) return false;
+    if (this.meal || !food.present || (food.held && food.holder !== this)) return false;
     const [arm] = this.nearestArms(food.position, 1);
     if (!arm) return false;
     let closest = arm.segments;
@@ -113,8 +106,9 @@ Object.assign(Octopus.prototype, {
       if (arm.nodes[joint].distanceToSquared(food.position) < arm.nodes[closest].distanceToSquared(food.position)) closest = joint;
     }
     const along = clamp(closest / arm.segments, 0.3, 0.8);
-    const stages = [...MEALS[food.kind][food.alive ? 'live' : 'dead']];
+    const stages = [...food.spec.meals[food.alive ? 'live' : 'dead']];
     food.held = true;
+    food.holder = this;
     if (food.atSpot) { // food that came after the lamp: it learns from it
       food.atSpot = false;
       this.memory.spot = Math.min(1, this.memory.spot + this.profile.learning.gain);
@@ -125,7 +119,7 @@ Object.assign(Octopus.prototype, {
     };
     this.prey = null;
     this.excitement = 0;
-    if (['chase', 'strike', 'swim', 'hover'].includes(this.mode)) this.parachute(); // down to eat
+    if (['chase', 'strike', 'swim', 'hover', 'climb'].includes(this.mode)) this.parachute(); // down to eat
     else if (this.mode === 'crawl' || this.mode === 'pounce') this.mode = 'settle';
     arm.start('hold', { situation: 'carry' });
     this.enterStage();
@@ -150,15 +144,17 @@ Object.assign(Octopus.prototype, {
     if (stage === 'pass') {
       this.releaseHelpers();
       arm.start('hold', { situation: 'toMouth' });
-    } else if (WORKED_IN_FRONT.has(food.kind)) {
+    } else if (food.spec.workedInFront) {
       if (arm.activity !== 'grip') arm.start('grip', { situation: 'carry' });
       if (!meal.helpers.length && stage !== 'discard') this.takeHelpers(1, this.benchSpot(new THREE.Vector3()));
     }
     if (stage === 'drill') {
       meal.drilled = true;
       const hole = food.body.userData.hole;
-      hole.visible = true;
-      hole.scale.setScalar(0.15);
+      if (hole) {
+        hole.visible = true;
+        hole.scale.setScalar(0.15);
+      }
     }
     if (stage === 'gape') food.alive = false;
     if (stage === 'discard') this.discardShell();
@@ -189,6 +185,7 @@ Object.assign(Octopus.prototype, {
     // Once the empty shell is down there is nothing left to take away.
     if (this.meal.stage === 'discard') { this.finishMeal(); return; }
     this.meal.food.held = false;
+    this.meal.food.holder = null;
     this.meal.food.struggle = 0;
     this.releaseHelpers();
     this.meal.arm.start('rest');
@@ -202,7 +199,7 @@ Object.assign(Octopus.prototype, {
     const meal = this.meal;
     if (!meal) return;
     if (!meal.food.present || !meal.arm.holding) { this.dropMeal(); return; }
-    if (WORKED_IN_FRONT.has(meal.food.kind)) this.workInFront(dt);
+    if (meal.food.spec.workedInFront) this.workInFront(dt);
     else this.handToMouth(dt);
   },
 
@@ -215,7 +212,7 @@ Object.assign(Octopus.prototype, {
     arm.aim.copy(mouth).addScaledVector(this.radial(arm.angle, new THREE.Vector3()), 1.7);
     arm.aim.y -= 0.5;
 
-    const biting = food.kind === 'shrimp' ? 1.2 : STAGE_SECONDS.bite;
+    const biting = food.spec.biteSeconds ?? STAGE_SECONDS.bite;
     food.struggle = stage === 'bite' ? 1 - smooth(0, biting, meal.clock) : 0;
     if (stage === 'bite' && meal.clock > biting) { food.alive = false; this.nextStage(); return; }
     if (stage === 'feel' && meal.clock > STAGE_SECONDS.feel) { this.nextStage(); return; }
@@ -294,6 +291,7 @@ Object.assign(Octopus.prototype, {
     const part = clamp(clock / seconds, 0, 1);
 
     const spot = this.benchSpot(new THREE.Vector3());
+    if (this.mode === 'land') { this.mouth(spot); spot.y -= 0.3; } // still coming down with it: held under the head
     const forward = this.forward(new THREE.Vector3());
     const side = new THREE.Vector3(forward.z, 0, -forward.x);
     const place = spot.clone();
@@ -327,10 +325,10 @@ Object.assign(Octopus.prototype, {
       this.velocity.addScaledVector(forward, -1.5 * tug * dt); // its body braces
     } else if (stage === 'drill') {
       const hole = food.body.userData.hole;
-      hole.scale.setScalar(0.15 + 0.85 * part);
+      hole?.scale.setScalar(0.15 + 0.85 * part);
       place.x += Math.sin(clock * 40) * 0.012;
       meal.dust = (meal.dust ?? 0) - dt;
-      if (meal.dust <= 0 && part < 0.95) {
+      if (hole && meal.dust <= 0 && part < 0.95) {
         meal.dust = 0.45;
         const from = hole.getWorldPosition(new THREE.Vector3());
         // Chips of shell fall away to the sides.
@@ -347,7 +345,7 @@ Object.assign(Octopus.prototype, {
     } else if (stage === 'scoop') {
       // One arm tip dips in and out.
       targets[0].copy(spot).y += 0.1 + 0.55 * Math.abs(Math.sin(clock * 2.6));
-      food.body.userData.meat.scale.set(1.3, 0.3, 1).multiplyScalar(1 - 0.92 * part);
+      food.body.userData.meat?.scale.set(1.3, 0.3, 1).multiplyScalar(1 - 0.92 * part);
       this.carryBits(dt, spot, '#e79a8e', 0.75);
     } else if (stage === 'legs') {
       this.pullLegs(dt, holders, targets, side, sideOf);
@@ -368,7 +366,7 @@ Object.assign(Octopus.prototype, {
     if (stage !== 'discard') food.position.lerp(place, ease(5, dt));
 
     if (stage === 'legs') {
-      if (!meal.pulling && food.body.userData.parts.every((limb) => limb.userData.off)) this.nextStage();
+      if (!meal.pulling && (food.body.userData.parts ?? []).every((limb) => limb.userData.off)) this.nextStage();
     } else if (clock > seconds) {
       if (stage === 'pull' && !meal.pullOpens) meal.stages.splice(meal.at + 1, 0, 'drill');
       this.nextStage();
@@ -379,7 +377,7 @@ Object.assign(Octopus.prototype, {
   pullLegs(dt, holders, targets, side, sideOf) {
     const meal = this.meal;
     const { food } = meal;
-    const parts = food.body.userData.parts;
+    const parts = food.body.userData.parts ?? [];
     meal.pulling ??= parts.find((limb) => !limb.userData.off) ?? null;
     if (!meal.pulling) return;
     meal.pullClock = (meal.pullClock ?? 0) + dt;
@@ -407,9 +405,9 @@ Object.assign(Octopus.prototype, {
     const push = () => forward.clone().multiplyScalar(1.2)
       .add(new THREE.Vector3((Math.random() - 0.5) * 3, 1.2, (Math.random() - 0.5) * 3));
     food.group.updateMatrixWorld(true);
-    if (food.kind === 'clam') {
-      const { lid, lower, meat } = food.body.userData;
-      meat.visible = false;
+    const { lid, lower, meat } = food.body.userData;
+    if (lid) {                                         // two halves, like a clam
+      if (meat) meat.visible = false;
       this.things.addScrap(lower, { lift: 0.25, push: push() });
       this.things.addScrap(lid, { lift: 0.27, flip: Math.PI, push: push() });
     } else {
@@ -430,11 +428,12 @@ Object.assign(Octopus.prototype, {
       bite: [`Biting the ${name}`, 'subdue'],
       legs: ['Taking the crab apart, a leg at a time', 'legs'],
       shell: ['Opening the body shell and eating the meat', 'shell'],
-      discard: [food.kind === 'clam' ? 'Dropping the empty shells' : 'Dropping the empty crab shell', 'discard'],
+      discard: [food.spec.discardWords ?? `Dropping the empty ${name} shell`, 'discard'],
       feel: [`Feeling the ${name} over`, 'feel'],
       pass: [`Passing the ${name} to its mouth`, 'pass'],
       eat: [`Eating the ${name}`, 'eat'],
     };
-    return words[stage];
+    const own = food.spec.words?.[stage];       // a food may tell it its own way
+    return own ? [own, words[stage][1]] : words[stage];
   },
 });

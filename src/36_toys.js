@@ -14,6 +14,16 @@ function toyPart(kit, geometry, color, place = {}, edged = true, side) {
 const tube = (points, radius) => new THREE.TubeGeometry(
   new THREE.CatmullRomCurve3(points.map((point) => new THREE.Vector3(...point))), 48, radius, 8);
 
+// One jointed piece of a chain, a rope or a ribbon: its parts are built about its
+// own middle, `link.x` along the toy. The physics joins each piece to the next.
+function linkPart(kit, link, build) {
+  const group = new THREE.Group();
+  group.position.x = link.x;
+  group.userData.link = link;
+  build({ group, paint: kit.paint, outline: kit.outline });
+  kit.group.add(group);
+}
+
 const TOYS = [
   // ---- they float ----
   { id: 'pill', name: 'pill bottle', float: 'float', size: 1.1,
@@ -67,34 +77,39 @@ const TOYS = [
         toyPart(kit, new THREE.TorusGeometry(0.552, 0.04, 8, 36), '#f4e0a0', { turn }, false);
       }
     } },
-  { id: 'rope', name: 'knotted rope', float: 'hang', size: 2.6,
-    note: `${GUESS}knots give the suckers something to work at.`,
+  { id: 'rope', name: 'knotted rope', float: 'sink', size: 2.6,
+    note: `${GUESS}knots give the suckers something to work at. It sinks and drapes over what it lands on.`,
     build(kit) {
-      const points = [[-1.3, 0.1, 0], [-0.7, -0.18, 0.12], [0, 0.12, -0.1], [0.7, -0.14, 0.05], [1.3, 0.1, 0]];
-      toyPart(kit, tube(points, 0.09), '#cbb98e');
-      for (const at of [points[0], points[2], points[4]]) toyPart(kit, new THREE.DodecahedronGeometry(0.19, 0), '#b5a074', { at });
+      const long = 2.6 / 9;
+      for (let place = 0; place < 9; place++) {
+        const knot = place === 0 || place === 4 || place === 8;
+        const radius = knot ? 0.16 : 0.1;
+        linkPart(kit, { x: -1.3 + long * (place + 0.5), radius, half: Math.max(0.02, long / 2 - radius / 2), joint: long / 2 }, (piece) => {
+          toyPart(piece, new THREE.CylinderGeometry(0.09, 0.09, long + 0.02, 8), '#cbb98e', { turn: [0, 0, Math.PI / 2] }, false);
+          if (place < 8) toyPart(piece, new THREE.SphereGeometry(0.09, 8, 6), '#cbb98e', { at: [long / 2, 0, 0] }, false);
+          if (knot) toyPart(piece, new THREE.DodecahedronGeometry(0.19, 0), '#b5a074', { at: [(place - 4) / 4 * long / 2, 0, 0] });
+        });
+      }
     } },
-  { id: 'chain', name: 'chain of rings', float: 'hang', size: 2.4,
-    note: `${GUESS}links that move and clink apart from each other.`,
+  { id: 'chain', name: 'chain of rings', float: 'sink', size: 2.4,
+    note: `${GUESS}links that move and clink apart from each other. It sinks in a heap.`,
     build(kit) {
       const colours = ['#e4533f', '#f2b63d', '#5bb75b', '#3b7bd4', '#9b59b6'];
       colours.forEach((color, place) => {
-        toyPart(kit, new THREE.TorusGeometry(0.28, 0.07, 10, 22), color,
-          { at: [(place - 2) * 0.44, 0, 0], turn: [place % 2 ? Math.PI / 2 : 0, 0, 0] });
+        linkPart(kit, { x: (place - 2) * 0.44, radius: 0.22, half: 0.1, joint: 0.22 }, (piece) => {
+          toyPart(piece, new THREE.TorusGeometry(0.28, 0.07, 10, 22), color, { turn: [place % 2 ? Math.PI / 2 : 0, 0, 0] });
+        });
       });
     } },
   { id: 'ribbon', name: 'ribbon', float: 'hang', size: 2.5,
     note: `${GUESS}it waves in the water.`,
     build(kit) {
-      const strip = new THREE.PlaneGeometry(2.5, 0.32, 40, 1);
-      const position = strip.attributes.position;
-      for (let index = 0; index < position.count; index++) {
-        const along = position.getX(index);
-        position.setXYZ(index, along, position.getY(index) + Math.sin(along * 3.4) * 0.22, Math.cos(along * 2.6) * 0.18);
+      for (let place = 0; place < 10; place++) {
+        linkPart(kit, { x: -1.25 + 0.25 * (place + 0.5), radius: 0.03, half: 0.11, joint: 0.125, flat: 0.16 }, (piece) => {
+          toyPart(piece, new THREE.PlaneGeometry(0.27, 0.32), '#5bc0be', { turn: [-Math.PI / 2, 0, 0] }, false, THREE.DoubleSide);
+          if (place === 0) toyPart(piece, new THREE.SphereGeometry(0.14, 12, 10), '#e9b44c', { at: [-0.12, 0, 0] });
+        });
       }
-      strip.computeVertexNormals();
-      toyPart(kit, strip, '#5bc0be', {}, false, THREE.DoubleSide);
-      toyPart(kit, new THREE.SphereGeometry(0.14, 12, 10), '#e9b44c', { at: [-1.25, 0.22, -0.18] });
     } },
   { id: 'star', name: 'soft star', float: 'hang', size: 1.5,
     note: `${GUESS}points to hold it by.`,
@@ -166,7 +181,7 @@ const TOYS = [
     } },
   { id: 'stone', name: 'flat stone', float: 'sink', size: 1.9,
     note: `${GUESS}something to lift and drag over things.`,
-    build(kit) { toyPart(kit, new THREE.DodecahedronGeometry(0.7, 0), '#7d8590', { size: [1.2, 0.3, 0.9] }); } },
+    build(kit) { toyPart(kit, slabGeometry(0.7), '#7d8590', { size: [1.2, 0.3, 0.9] }); } },
   { id: 'marble', name: 'glass marble', float: 'sink', size: 0.5,
     note: `${GUESS}small and smooth, and it rolls.`,
     build(kit) {
@@ -174,6 +189,12 @@ const TOYS = [
       toyPart(kit, new THREE.TorusGeometry(0.252, 0.03, 8, 30), '#eef7ff', { turn: [0.9, 0.5, 0] }, false);
     } },
 ];
+
+// A stone with a face flat on top and another underneath (a dodecahedron turned
+// a little), so that squashed flat it can be laid on another like a real slab.
+function slabGeometry(radius) {
+  return new THREE.DodecahedronGeometry(radius, 0).rotateX(-Math.atan(2 / (1 + Math.sqrt(5))));
+}
 
 const TOY_GROUPS = [['float', 'They float'], ['hang', 'They hang in mid-water'], ['sink', 'They sink']];
 

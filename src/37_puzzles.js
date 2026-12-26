@@ -6,7 +6,7 @@ const STONE_COLOURS = ['#8a8178', '#6f7886', '#94877a', '#7b6f66', '#a09384'];
 const STONE = {
   id: 'pebble', name: 'stone', float: 'sink', size: 1.6, stone: true, heavy: true,
   note: 'In this app loose stones can be carried, and built into a wall round its den.',
-  build(kit) { toyPart(kit, new THREE.DodecahedronGeometry(0.6, 0), this.color, { size: [1.25, 0.7, 0.95] }); },
+  build(kit) { toyPart(kit, slabGeometry(0.6), this.color, { size: [1.25, 0.7, 0.95] }); },
 };
 
 // A clear part with no dark back-face shell, so you can see what is inside.
@@ -119,6 +119,7 @@ Object.assign(Things.prototype, {
   addStone(x, z, size = 1.35 + Math.random() * 0.55) {
     const color = STONE_COLOURS[Math.floor(Math.random() * STONE_COLOURS.length)];
     const model = this.place({ ...STONE, size, color }, 'a stone');
+    if (!model) return null;
     const center = model.entry.center;
     center.set(x, this.world.floorHeight(x, z) + 3 + Math.random() * 2, z);
     model.home.copy(center);
@@ -127,10 +128,11 @@ Object.assign(Things.prototype, {
     return model;
   },
 
-  addPuzzle(id, alive = true) {
+  addPuzzle(id, alive = true, kept = false) {
     const puzzle = PUZZLES.find((entry) => entry.id === id);
     if (!puzzle) return null;
-    const model = this.place(puzzle, `the ${puzzle.name}`);
+    const model = this.place(puzzle, `the ${puzzle.name}`, kept);
+    if (!model) return null;
     const center = model.entry.center;
     center.set((Math.random() - 0.5) * 10, this.world.floorHeight(0, 2) + 6, 0.5 + Math.random() * 4);
     model.home.copy(center);
@@ -163,7 +165,7 @@ Object.assign(Things.prototype, {
     if (model.marker) { model.marker.removeFromParent(); model.marker = null; }
     const entry = model.entry;
     const out = toward.clone().sub(entry.center).setY(0).normalize();
-    const spot = entry.center.clone().addScaledVector(out, Math.max(entry.radii.x, entry.radii.z) + 0.3);
+    const spot = entry.center.clone().addScaledVector(out, reachAlong(entry, out) + 0.3);
     spot.y = this.world.floorHeight(spot.x, spot.z) + 0.5;
     const food = box.food;
     if (food) {
@@ -175,9 +177,9 @@ Object.assign(Things.prototype, {
       box.food = null;
       return food;
     }
-    const ball = this.addToy(box.holds);
+    const ball = this.addToy(box.holds, true); // it was in the jar already
     if (ball) {
-      ball.entry.center.copy(entry.center).y += entry.radii.y + 0.4;
+      ball.entry.center.copy(entry.center).y += tallOf(entry) + 0.4;
       ball.letGo();
     }
     return ball;

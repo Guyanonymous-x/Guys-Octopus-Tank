@@ -17,7 +17,7 @@ const flatGap = (from, to) => Math.hypot(from.x - to.x, from.z - to.z);
 function standBeside(world, octopus, entry, extra) {
   const out = octopus.position.clone().sub(entry.center).setY(0);
   if (out.lengthSq() < 0.01) out.set(0, 0, 1);
-  const spot = entry.center.clone().addScaledVector(out.normalize(), Math.max(entry.radii.x, entry.radii.z) + extra);
+  const spot = entry.center.clone().addScaledVector(out.normalize(), widthOf(entry) + extra);
   spot.x = clamp(spot.x, -TANK.width / 2 + 2.6, TANK.width / 2 - 2.6);
   spot.z = clamp(spot.z, -TANK.depth / 2 + 2.6, TANK.depth / 2 - 2.6);
   spot.y = world.floorHeight(spot.x, spot.z);
@@ -26,7 +26,7 @@ function standBeside(world, octopus, entry, extra) {
 
 // Where it holds a thing out in front of itself, `height` above its own middle.
 function inFront(octopus, entry, height, reach = 1.5) {
-  const out = octopus.forward(new THREE.Vector3()).multiplyScalar(reach + Math.max(entry.radii.x, entry.radii.z) * 0.6).add(octopus.position);
+  const out = octopus.forward(new THREE.Vector3()).multiplyScalar(reach + widthOf(entry) * 0.6).add(octopus.position);
   out.y += height;
   return out;
 }
@@ -34,7 +34,7 @@ function inFront(octopus, entry, height, reach = 1.5) {
 // In front of it with clear water underneath, however tall the thing is.
 function liftedSpot(world, octopus, entry) {
   const spot = inFront(octopus, entry, 0);
-  spot.y = world.floorHeight(spot.x, spot.z) + entry.radii.y + 1.3;
+  spot.y = world.floorHeight(spot.x, spot.z) + tallOf(entry) + 1.3;
   return spot;
 }
 
@@ -80,7 +80,7 @@ Object.assign(BEHAVIOURS, {
 
       if (plan.stage === 'go') {
         octopus.focus.copy(entry.center);
-        if (flatGap(entry.center, octopus.position) < Math.max(entry.radii.x, entry.radii.z) + 2.8 && octopus.mode !== 'land' && !thing.falling) {
+        if (flatGap(entry.center, octopus.position) < widthOf(entry) + 2.8 && octopus.mode !== 'land' && !thing.falling) {
           octopus.settle();
           step('sweep');
         } else if (!thing.falling) goTo(brain, standBeside(brain.world, octopus, entry, 1.6));
@@ -139,15 +139,15 @@ Object.assign(BEHAVIOURS, {
         // Under the middle of the arms, where the mouth is. It stands tall and
         // draws back the front of its web so you can still see the thing.
         octopus.openFront = 1;
-        octopus.raise = clamp(entry.radii.y * 2 - 0.2, 0.7, 2.3);
+        octopus.raise = clamp(tallOf(entry) * 2 - 0.2, 0.7, 2.3);
         const spot = octopus.mouth(new THREE.Vector3()).addScaledVector(octopus.forward(new THREE.Vector3()), 0.35);
-        spot.y -= entry.radii.y;
+        spot.y -= tallOf(entry);
         octopus.holdAt(spot, dt, 3);
         brain.say(`Pulling ${name} under its body to taste it`, plan.clock < 2.4 ? WHY.newThing : WHY.taste);
         if (plan.clock > 4.5) { octopus.raise = 0; octopus.openFront = 0; step('down'); }
       } else if (plan.stage === 'down') {
         const spot = inFront(octopus, entry, 0, 1.2);
-        spot.y = brain.world.surfaceHeight(spot.x, spot.z) + entry.radii.y * 0.92;
+        spot.y = brain.world.surfaceHeight(spot.x, spot.z) + tallOf(entry) * 0.92;
         octopus.holdAt(spot, dt, 3);
         brain.say(`Setting ${name} down again`);
         if (plan.clock > 1.8) {
@@ -217,7 +217,8 @@ Object.assign(BEHAVIOURS, {
           for (const arm of octopus.arms) if (!octopus.grasped.arms.includes(arm)) arm.start('rest');
           step('drag');
           const turn = Math.random() * TAU;
-          plan.to = new THREE.Vector3(clamp(octopus.position.x + Math.sin(turn) * 4, -10, 10), 0, clamp(octopus.position.z + Math.cos(turn) * 4, -6, 6));
+          plan.to = new THREE.Vector3(clamp(octopus.position.x + Math.sin(turn) * 4, 6 - TANK.width / 2, TANK.width / 2 - 6), 0,
+            clamp(octopus.position.z + Math.cos(turn) * 4, 5 - TANK.depth / 2, TANK.depth / 2 - 5));
           plan.to.y = brain.world.floorHeight(plan.to.x, plan.to.z);
         }
       } else if (plan.stage === 'drag') {
@@ -259,8 +260,11 @@ Object.assign(Brain.prototype, {
   // The thing it was busy with has been taken out or picked up by you.
   lost(entry) {
     const gone = !this.world.rocks.includes(entry);
-    if (!gone && !entry.thing?.dragged) return false;
-    this.say(gone ? `${entry.name[0].toUpperCase()}${entry.name.slice(1)} is gone` : `You took ${entry.name} away from it`);
+    const holder = entry.thing?.holder;
+    const taken = !!holder && holder !== this.octopus;   // another octopus has it
+    if (!gone && !entry.thing?.dragged && !taken) return false;
+    this.say(gone ? `${entry.name[0].toUpperCase()}${entry.name.slice(1)} is gone`
+      : taken ? `Another has ${entry.name}` : `You took ${entry.name} away from it`);
     return true;
   },
 

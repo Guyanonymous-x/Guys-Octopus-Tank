@@ -1,17 +1,27 @@
 // Food and the 3D models you put into the tank.
 // Food can be alive (it wanders and tries to get away) or dead (it sinks and lies).
+// Each kind of food is a file in src/food that calls registerFood(); what a
+// food's file can say is set out in src/creatures/README.md.
 // `meal` is how much hunger it takes away; speeds are in tank units a second.
-const FOOD_KINDS = {
-  crab: { name: 'crab', radius: 0.55, rest: 0.3, meal: 0.45, walk: 0.7, flee: 1.9, eatSeconds: 6 },
-  shrimp: { name: 'shrimp', radius: 0.45, rest: 0.2, meal: 0.25, walk: 0.5, flee: 2.6, eatSeconds: 4, darts: true },
-  fish: { name: 'small fish', radius: 0.55, rest: 0.18, meal: 0.3, walk: 0.9, flee: 2.4, eatSeconds: 5, swims: true },
-  clam: { name: 'clam', radius: 0.55, rest: 0.18, meal: 0.35, walk: 0, flee: 0, eatSeconds: 6 },
-};
+const FOOD_KINDS = {};
+// How an octopus eats one that says nothing else: along an arm to the mouth.
+const PLAIN_MEALS = { live: ['bite', 'pass', 'eat'], dead: ['feel', 'pass', 'eat'] };
+function registerFood(kind, spec) {
+  if (!spec?.build) throw new Error(`registerFood("${kind}"): "build" is missing`);
+  const name = spec.name ?? kind;
+  FOOD_KINDS[kind] = {
+    name, button: name[0].toUpperCase() + name.slice(1), order: 10, radius: 0.5, rest: 0.2, meal: 0.25,
+    walk: 0.5, flee: 2, eatSeconds: 5, meals: PLAIN_MEALS, ...spec,
+  };
+}
+const foodKinds = () => Object.keys(FOOD_KINDS).sort((first, second) => FOOD_KINDS[first].order - FOOD_KINDS[second].order);
 
 const MODEL_SIZE = 3.5;          // longest side of a model when it is first dropped in
 const UNTURNED = new THREE.Quaternion();
 // How many of each may be in the tank until you change it; there is no top.
-const FIRST_LIMITS = { toys: 120, models: 120, food: 120 };
+// `unlimited` is the "powerful computer" tick box: no limit on toys, stones or
+// plants (87_plants.js counts those).
+const FIRST_LIMITS = { toys: 100, stones: 200, plants: 100, models: 120, food: 120, unlimited: false };
 
 // A skin-less part with a dark outline, for the food animals.
 function foodPart(group, geometry, material, outline, place = {}) {
@@ -24,104 +34,6 @@ function foodPart(group, geometry, material, outline, place = {}) {
   group.add(mesh);
   return mesh;
 }
-
-// Builds one food animal, facing +Z. Returns the parts that move.
-const FOOD_SHAPES = {
-  crab(group, paint, outline) {
-    const shell = paint('#d0663a');
-    const limb = paint('#e58a4e');
-    const black = paint('#140d0a');
-    foodPart(group, new THREE.SphereGeometry(0.36, 14, 10), shell, outline, { size: [1.25, 0.55, 0.95] });
-    const moving = [];
-    const parts = [];                                  // what can be pulled off, legs first
-    for (const side of [-1, 1]) {
-      for (let place = 0; place < 4; place++) {
-        const leg = new THREE.Group();
-        leg.position.set(side * 0.34, -0.02, 0.18 - place * 0.14);
-        leg.rotation.y = side * (place - 1.2) * 0.28;
-        foodPart(leg, new THREE.CylinderGeometry(0.045, 0.04, 0.32, 6), limb, outline,
-          { at: [side * 0.14, 0.04, 0], turn: [0, 0, side * -1.15] });
-        foodPart(leg, new THREE.CylinderGeometry(0.035, 0.012, 0.3, 6), limb, outline,
-          { at: [side * 0.33, -0.05, 0], turn: [0, 0, side * 0.55] });
-        group.add(leg);
-        parts.push(leg);
-        moving.push({ part: leg, axis: 'z', rest: 0, swing: 0.28, phase: place * 1.7 + side });
-      }
-      foodPart(group, new THREE.SphereGeometry(0.055, 8, 6), black, null, { at: [side * 0.11, 0.2, 0.3] });
-    }
-    for (const side of [-1, 1]) {
-      const claw = new THREE.Group();
-      claw.position.set(side * 0.28, 0.02, 0.3);
-      foodPart(claw, new THREE.CylinderGeometry(0.06, 0.05, 0.3, 6), limb, outline,
-        { at: [side * 0.02, 0, 0.06], turn: [1.2, 0, side * -0.6] });
-      foodPart(claw, new THREE.SphereGeometry(0.14, 10, 8), shell, outline,
-        { at: [side * 0.08, 0.01, 0.25], size: [0.8, 0.6, 1.25] });
-      group.add(claw);
-      parts.push(claw);
-    }
-    group.userData.parts = parts;
-    return moving;
-  },
-
-  shrimp(group, paint, outline) {
-    const body = paint('#f08f86');
-    const pale = paint('#f7c1b4');
-    const black = paint('#140d0a');
-    for (let place = 0; place < 6; place++) {
-      const bend = place / 5;
-      foodPart(group, new THREE.SphereGeometry(0.17 - place * 0.017, 10, 8), place % 2 ? pale : body, outline,
-        { at: [0, Math.sin(bend * 2.6) * 0.2 - 0.06, 0.28 - place * 0.13], size: [0.85, 1, 1.15] });
-    }
-    const tail = foodPart(group, new THREE.ConeGeometry(0.16, 0.24, 8), pale, outline,
-      { at: [0, -0.04, -0.55], size: [1, 1, 0.3], turn: [1.5, 0, 0] });
-    const moving = [{ part: tail, axis: 'x', rest: 1.5, swing: 0.35, phase: 0 }];
-    for (const side of [-1, 1]) {
-      foodPart(group, new THREE.SphereGeometry(0.05, 8, 6), black, null, { at: [side * 0.1, 0.02, 0.42] });
-      const feeler = foodPart(group, new THREE.CylinderGeometry(0.012, 0.006, 0.6, 5), body, null,
-        { at: [side * 0.16, 0.04, 0.66], turn: [1.35, 0, side * -0.45] });
-      moving.push({ part: feeler, axis: 'x', rest: 1.35, swing: 0.14, phase: side });
-    }
-    return moving;
-  },
-
-  fish(group, paint, outline) {
-    const body = paint('#9fc3d6');
-    const fin = paint('#e8b552');
-    const black = paint('#10171d');
-    foodPart(group, new THREE.SphereGeometry(0.3, 16, 12), body, outline, { size: [0.55, 0.85, 1.7] });
-    const tail = new THREE.Group();
-    tail.position.set(0, 0, -0.45);
-    foodPart(tail, new THREE.ConeGeometry(0.22, 0.32, 8), fin, outline,
-      { at: [0, 0, -0.14], size: [0.2, 1, 1], turn: [1.57, 0, 0] });
-    group.add(tail);
-    foodPart(group, new THREE.ConeGeometry(0.14, 0.2, 8), fin, outline, { at: [0, 0.27, -0.02], size: [0.2, 1, 1] });
-    for (const side of [-1, 1]) {
-      foodPart(group, new THREE.SphereGeometry(0.055, 8, 6), black, null, { at: [side * 0.14, 0.06, 0.34] });
-    }
-    return [{ part: tail, axis: 'y', rest: 0, swing: 0.45, phase: 0 }];
-  },
-
-  clam(group, paint, outline) {
-    const shell = paint('#cdb89a');
-    const meat = paint('#e79a8e');
-    const dome = () => new THREE.SphereGeometry(0.4, 18, 8, 0, TAU, 0, Math.PI / 2);
-    shell.side = THREE.DoubleSide;
-    const lower = new THREE.Group();                   // both halves turn on the hinge at the back
-    lower.position.set(0, 0, -0.4);
-    foodPart(lower, dome(), shell, outline, { at: [0, 0, 0.4], size: [1.25, 0.45, 1], turn: [Math.PI, 0, 0] });
-    group.add(lower);
-    const flesh = foodPart(group, new THREE.SphereGeometry(0.22, 10, 8), meat, null, { size: [1.3, 0.3, 1] });
-    const lid = new THREE.Group();
-    lid.position.set(0, 0, -0.4);
-    foodPart(lid, dome(), shell, outline, { at: [0, 0, 0.4], size: [1.25, 0.5, 1] });
-    const hole = foodPart(lid, new THREE.CircleGeometry(0.075, 14), paint('#2b170f'), null,
-      { at: [0.04, 0.206, 0.46], turn: [-Math.PI / 2 + 0.1, 0, 0] });
-    hole.visible = false;                              // until it is drilled
-    group.add(lid);
-    Object.assign(group.userData, { lid, lower, meat: flesh, hole });
-    return [];
-  },
-};
 
 class Food {
   constructor(scene, world, kind, alive, at) {
@@ -154,15 +66,19 @@ class Food {
       if (!alive) shade.lerp(new THREE.Color('#8c8a82'), 0.4);
       return makeFlatMaterial(`#${shade.getHexString()}`, { caustics: 0.25 });
     };
+    this.holder = null;             // the animal that has it, while `held`
+    this.shunnedBy = new Map();     // animal -> seconds it leaves this one alone
     this.body = new THREE.Group();
-    this.moving = FOOD_SHAPES[kind](this.body, paint, outline);
-    if (kind === 'clam') this.body.scale.setScalar(1.35); // big enough to see it being opened
+    this.moving = this.spec.build(this.body, paint, outline) ?? [];
+    if (this.spec.scale) this.body.scale.setScalar(this.spec.scale);
     this.group.add(this.body);
     this.group.position.copy(at);
     if (!alive) {
-      if (kind === 'clam') this.open();
-      else this.body.rotation.z = kind === 'fish' ? Math.PI / 2 : Math.PI;
+      if (this.spec.dead) this.spec.dead(this);
+      else this.body.rotation.z = this.spec.deadTurn ?? Math.PI;
     }
+    // A crawler (spec.crawls) goes over sand, rocks, things and the glass.
+    this.crawler = this.spec.crawls ? world.newCrawler(at, { lift: this.spec.rest }) : null;
     scene.add(this.group);
   }
 
@@ -174,6 +90,7 @@ class Food {
 
   // How far a clam's two halves are apart, as a turn at the hinge.
   setGap(gap) {
+    if (this.spec.setGap) { this.spec.setGap(this, gap); return; }
     const { lid, lower } = this.body.userData;
     if (!lid) return;
     lid.rotation.x = -gap;
@@ -192,20 +109,54 @@ class Food {
   // Something frightened it.
   startle() { this.fright = 2.5; }
 
-  update(dt, octopus) {
+  // Who it has to watch out for: of the animals in the tank, those that eat
+  // its kind. (A lone animal may be handed over as it is.)
+  threats(hunters) {
+    return [hunters].flat().map((hunter) => (hunter?.menaceTo ? hunter.menaceTo(this.kind) : hunter)).filter(Boolean);
+  }
+
+  // The one most alarming now: where away from it lies, how far, and from how
+  // far off it is noticed.
+  nearestThreat(threats) {
+    let worst = null;
+    for (const hunter of threats) {
+      const awayX = this.position.x - hunter.position.x;
+      const awayZ = this.position.z - hunter.position.z;
+      const distance = Math.hypot(awayX, awayZ) || 1;
+      // A quick or big movement is noticed from further off than a slow creep.
+      const fast = ['pounce', 'swim', 'chase', 'strike'].includes(hunter.mode) || hunter.velocity.length() > 1.1;
+      const notices = hunter.gait === 'stalk' && hunter.mode === 'crawl' ? 2.4 : fast ? 4.8 : 3.4;
+      if (!worst || distance - notices < worst.distance - worst.notices) worst = { hunter, awayX, awayZ, distance, notices };
+    }
+    return worst;
+  }
+
+  update(dt, hunters) {
     this.lastPosition.copy(this.position);
     this.ignoreFor = Math.max(0, this.ignoreFor - dt);
+    for (const [who, left] of this.shunnedBy) {
+      if (left <= dt) this.shunnedBy.delete(who);
+      else this.shunnedBy.set(who, left - dt);
+    }
     this.fright = Math.max(0, this.fright - dt);
     this.clock += dt * (this.alive ? 1 + this.speed + this.struggle * 1.6 : 0);
-    for (const limb of this.moving) {
-      if (limb.part.userData.off) continue;
-      const busy = this.held ? 0.3 + this.struggle * 1.5 : 0.25 + Math.min(1, this.speed);
-      const swing = this.alive ? limb.swing * busy : 0;
-      limb.part.rotation[limb.axis] = limb.rest + Math.sin(this.clock * 9 + limb.phase) * swing;
+    if (this.spec.animate) this.spec.animate(this, dt);
+    else {
+      for (const limb of this.moving) {
+        if (limb.part.userData.off) continue;
+        const busy = this.held ? 0.3 + this.struggle * 1.5 : 0.25 + Math.min(1, this.speed);
+        const swing = this.alive ? limb.swing * busy : 0;
+        limb.part.rotation[limb.axis] = limb.rest + Math.sin(this.clock * 9 + limb.phase) * swing;
+      }
     }
     if (this.spec.swims && this.alive) this.body.rotation.y = Math.sin(this.clock * 17) * 0.4 * this.struggle;
-    if (this.boxed) { this.boxed.keepFood(this); this.speed = 0; return; } // shut inside a puzzle or model
-    if (this.held || this.dragged) { this.speed = 0; return; }
+    if (this.boxed || this.held || this.dragged) {
+      if (this.crawler) Object.assign(this.crawler, { entry: null, on: 'water' });
+      if (this.boxed) this.boxed.keepFood(this);        // shut inside a puzzle or model
+      this.speed = 0;
+      return;
+    }
+    if (this.crawler) { this.crawlAbout(dt, this.threats(hunters)); return; }
 
     const floor = this.world.surfaceHeight(this.position.x, this.position.z);
     const rest = floor + this.spec.rest;
@@ -221,23 +172,53 @@ class Food {
       this.speed = 0;
       return;
     }
-    this.move(dt, octopus, rest);
+    if (this.spec.move) this.spec.move(this, dt, this.threats(hunters), rest);
+    else this.move(dt, this.threats(hunters), rest);
   }
 
-  move(dt, octopus, rest) {
+  // A crawling one (a snail, a starfish): over sand, rocks, things and glass.
+  crawlAbout(dt, threats) {
+    const crawler = this.crawler;
     const spec = this.spec;
-    const awayX = this.position.x - octopus.position.x;
-    const awayZ = this.position.z - octopus.position.z;
-    const distance = Math.hypot(awayX, awayZ) || 1;
-    // A quick or big movement is noticed from further off than a slow creep.
-    const fast = ['pounce', 'swim', 'chase', 'strike'].includes(octopus.mode) || octopus.velocity.length() > 1.1;
-    const notices = octopus.gait === 'stalk' && octopus.mode === 'crawl' ? 2.4 : fast ? 4.8 : 3.4;
-    if (distance < notices) this.fright = Math.max(this.fright, 0.8);
+    crawler.position.copy(this.position);
+    let speed = 0;
+    if (this.alive && spec.walk > 0) {
+      const threat = this.nearestThreat(threats);
+      if (threat && threat.distance < threat.notices) this.fright = Math.max(this.fright, 0.8);
+      if (this.fright > 0 && spec.flee > 0 && threat) {
+        const away = new THREE.Vector3(threat.awayX, 0.2, threat.awayZ).projectOnPlane(crawler.normal);
+        if (away.lengthSq() > 1e-4) crawler.heading.lerp(away.normalize(), ease(3, dt)).normalize();
+        speed = spec.flee * (0.3 + 0.7 * this.stamina);
+        this.stamina = Math.max(0, this.stamina - dt * 0.14);
+      } else {
+        this.wanderFor -= dt;
+        if (this.wanderFor <= 0) {
+          this.wanderFor = 3 + Math.random() * 6;
+          crawler.heading.applyAxisAngle(crawler.normal, (Math.random() - 0.5) * 2.4);
+          this.idle = Math.random() < 0.35;
+        }
+        speed = this.idle ? 0 : spec.walk * 0.6;
+        this.stamina = Math.min(1, this.stamina + dt * 0.05);
+      }
+    }
+    this.speed += (speed - this.speed) * ease(6, dt);
+    this.world.crawl(crawler, this.speed * dt, dt);
+    this.position.copy(crawler.position);
+    // Its feet to whatever it is on, its front the way it goes.
+    const right = new THREE.Vector3().crossVectors(crawler.normal, crawler.heading);
+    const wanted = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, crawler.normal, crawler.heading));
+    this.group.quaternion.slerp(wanted, ease(8, dt));
+  }
+
+  move(dt, threats, rest) {
+    const spec = this.spec;
+    const threat = this.nearestThreat(threats);
+    if (threat && threat.distance < threat.notices) this.fright = Math.max(this.fright, 0.8);
 
     let speed = 0;
     if (this.fright > 0) {
-      let wantX = awayX / distance;
-      let wantZ = awayZ / distance;
+      let wantX = threat ? threat.awayX / threat.distance : Math.sin(this.heading);
+      let wantZ = threat ? threat.awayZ / threat.distance : Math.cos(this.heading);
       // Slide along the glass instead of pushing into it.
       if (Math.abs(this.position.x) > TANK.width / 2 - 3.5 || Math.abs(this.position.z) > TANK.depth / 2 - 3.5) {
         const side = (wantX * -this.position.z + wantZ * this.position.x) >= 0 ? 1 : -1;
@@ -289,7 +270,7 @@ class Food {
     }
     this.position.y += (height - this.position.y) * ease(spec.swims ? (this.fright > 0 ? 2.2 : 1.6) : 8, dt);
     // Crabs walk sideways.
-    const facing = this.heading + (this.kind === 'crab' ? Math.PI / 2 : 0);
+    const facing = this.heading + (this.spec.sideways ? Math.PI / 2 : 0);
     const turn = Math.atan2(Math.sin(facing - this.group.rotation.y), Math.cos(facing - this.group.rotation.y));
     this.group.rotation.y += turn * ease(8, dt);
   }
@@ -316,12 +297,14 @@ class Model {
     this.toy = toy;                             // one of TOYS, or null for your own file
     this.buoyancy = toy?.float ?? 'sink';
     this.velocity = new THREE.Vector3();
-    this.turnY = 0;
+    this.lie = new THREE.Quaternion();          // how it lies: the physics turns it
+    this.yawValue = 0;
     this.spin = 0;
     this.clock = Math.random() * 10;
     this.carried = false;                       // an arm has it off the sand
-    this.tumble = new THREE.Quaternion();       // how far it has been turned over
+    this.tumble = new THREE.Quaternion();       // how far it has been turned over in the arms
     this.twisted = 0;                           // turned round on the spot
+    this.flood = 0;                             // how far an open float has filled with water
     this.pop = 0;                               // seconds of bobbing back up after being let go
     this.box = null;                            // set when it has something shut inside
     this.object = object;
@@ -347,8 +330,12 @@ class Model {
     this.group.add(this.fitted);
     scene.add(this.group);
 
+    // A toy made of jointed pieces (a chain, a rope) bends; each piece is one of these.
+    const pieces = object.children.filter((child) => child.userData.link);
+    this.soft = pieces.length ? pieces : null;
+
     const center = new THREE.Vector3((Math.random() - 0.5) * 10, TANK.height - 4, (Math.random() - 0.3) * 7);
-    this.entry = { name, center, radii: new THREE.Vector3(), mesh: this.group, thing: this, novelty: 1 };
+    this.entry = { name, center, radii: new THREE.Vector3(), turn: this.group.quaternion, mesh: this.group, thing: this, novelty: 1 };
     this.resize(toy?.size ?? MODEL_SIZE);
     // Where the current brings a floating or hanging thing back to.
     this.home = center.clone();
@@ -356,11 +343,21 @@ class Model {
     else if (this.buoyancy === 'hang') this.home.y = 3.4 + Math.random() * 2.4;
     if (this.buoyancy !== 'sink') center.y = Math.min(this.home.y, 9);
     world.rocks.push(this.entry);
+    this.orient();
+    world.physics.addModel(this);
     this.draw();
   }
 
   // What the status line says about a ready-made toy.
   get note() { return this.toy?.note ?? ''; }
+
+  // Which way round it was set down.
+  get turnY() { return this.yawValue; }
+
+  set turnY(value) {
+    this.yawValue = value;
+    this.lie.setFromAxisAngle(AXIS_UP, value);
+  }
 
   // Not something to stand on: falling, being dragged or carried, or off the sand.
   get adrift() { return this.dragged || this.falling || this.carried || this.buoyancy !== 'sink'; }
@@ -437,79 +434,82 @@ class Model {
     this.fitted.scale.setScalar(this.size * this.base);
     this.entry.radii.set(this.unit.x, this.unit.y, this.unit.z)
       .multiplyScalar(this.size * 0.55).max(new THREE.Vector3(0.3, 0.3, 0.3));
+    refreshSpan(this.entry);
     this.falling = true;
   }
 
+  // Falling, sinking, stacking and floating are the physics' work (28_physics.js).
+  // Here: the animals' bodies brushing it aside, and water getting in.
   update(dt, octopus) {
+    // Water gets in whether or not anything has hold of it.
+    if (this.toy?.lid && this.lidOpen && this.flood < 1 && this.toy.float !== 'sink') this.takeWater(dt);
     if (this.dragged || this.carried) return;
     const center = this.entry.center;
-    const radii = this.entry.radii;
-    const velocity = this.velocity;
     this.clock += dt;
-    this.tumble.slerp(UNTURNED, ease(2.2, dt)); // it settles the right way up
+    this.tumble.slerp(UNTURNED, ease(2.2, dt)); // the turn the arms gave it wears off
 
-    // The body shoves it aside.
-    if (this.toy && !this.toy.heavy && octopus) {
-      const reach = Math.max(radii.x, radii.z) * 0.7;
-      for (const sphere of octopus.bodySpheres) {
-        const away = new THREE.Vector3().subVectors(center, sphere.center);
-        const gap = away.length();
-        const room = sphere.radius + reach;
-        if (gap < room && gap > 1e-3) velocity.addScaledVector(away, (room - gap) / gap * 7 * dt);
+    // The animals' bodies shove it aside.
+    if (this.toy && !this.toy.heavy) {
+      const reach = widthOf(this.entry) * 0.7;
+      for (const mover of [octopus].flat()) {
+        if (mover?.velocity && mover.velocity.lengthSq() < 0.16) continue; // lying still, it shoves nothing
+        for (const sphere of mover?.bodySpheres ?? []) {
+          const away = new THREE.Vector3().subVectors(center, sphere.center);
+          const gap = away.length();
+          const room = sphere.radius + reach;
+          if (gap < room && gap > 1e-3) this.velocity.addScaledVector(away, (room - gap) / gap * 7 * dt);
+        }
       }
     }
+  }
 
-    const beforeX = center.x;
-    const beforeZ = center.z;
-    center.x = clamp(center.x + velocity.x * dt, -TANK.width / 2 + radii.x, TANK.width / 2 - radii.x);
-    center.z = clamp(center.z + velocity.z * dt, -TANK.depth / 2 + radii.z, TANK.depth / 2 - radii.z);
-    this.turnY += this.spin * dt;
-    this.spin *= Math.exp(-0.8 * dt);
-
-    if (this.buoyancy === 'sink') {
-      const rest = this.world.surfaceHeight(center.x, center.z, this.entry) + radii.y * 0.92;
-      if (!this.falling && rest > center.y + 0.3) { // ran into something tall
-        center.x = beforeX;
-        center.z = beforeZ;
-        velocity.set(0, 0, 0);
-        return;
-      }
-      velocity.multiplyScalar(Math.exp(-3 * dt));
-      velocity.y = 0;
-      if (center.y > rest + 0.02) center.y = Math.max(rest, center.y - 2.6 * dt);
-      else { center.y = rest; this.falling = false; }
-      return;
+  // A float or a hanging bottle with its lid off fills with water and goes down.
+  // It stays full, so putting the lid back does not bring it up again.
+  takeWater(dt) {
+    const before = this.flood;
+    this.flood = Math.min(1, this.flood + dt * 0.35);
+    if (Math.floor(before * 5) !== Math.floor(this.flood * 5)) this.surfaced = true; // air bubbling out
+    if (this.flood >= 0.6 && this.buoyancy !== 'sink') {
+      this.buoyancy = 'sink';
+      this.pop = 0;
+      this.falling = true;
     }
+  }
 
-    // Floating and hanging things drift back to where they were.
-    const height = this.home.y + Math.sin(this.clock * 1.1) * 0.12;
-    velocity.x += (this.home.x - center.x) * 0.3 * dt;
-    velocity.z += (this.home.z - center.z) * 0.3 * dt;
-    velocity.y += clamp(height - center.y, -1.6, 1.6) * 1.8 * dt;
-    velocity.x *= Math.exp(-0.7 * dt);
-    velocity.z *= Math.exp(-0.7 * dt);
-    velocity.y *= Math.exp(-1.6 * dt);
-    if (this.pop > 0) {                                  // let go: it shoots back up
-      this.pop -= dt;
-      velocity.y += 7 * dt;
-      if (center.y >= this.home.y - 0.6) { this.pop = 0; this.surfaced = true; }
-    }
-    center.y = clamp(center.y + velocity.y * dt, this.world.floorHeight(center.x, center.z) + radii.y, TANK.height - 0.3);
-    this.falling = false;
+  // The turn in the arms (`tumble`) that would leave it facing `way`.
+  turnFor(way) {
+    return this.lie.clone().multiply(new THREE.Quaternion().setFromAxisAngle(AXIS_UP, this.twisted)).invert().premultiply(way);
+  }
+
+  // The way it is drawn: how it lies, any twist about its own upright, and any turn in the arms.
+  orient() {
+    if (this.soft) this.group.quaternion.identity();
+    else this.group.quaternion.setFromAxisAngle(AXIS_UP, this.twisted).premultiply(this.lie).premultiply(this.tumble);
+    refreshSpan(this.entry);
   }
 
   draw() {
     this.group.position.copy(this.entry.center);
-    let turn = this.twisted;
-    let lean = 0;
-    if (this.toy) {
-      // Round things turn; long ones only rock, so they keep the shape you touch.
-      const round = Math.abs(this.unit.x - this.unit.z) < 0.25;
-      turn += round ? this.turnY : Math.sin(this.turnY) * 0.2;
-      if (this.buoyancy !== 'sink') lean = clamp(-this.velocity.x * 0.18, -0.5, 0.5) + Math.sin(this.clock * 0.8) * 0.07;
+    // What floats or hangs in the water is never quite still in it.
+    if (this.buoyancy !== 'sink' && !this.soft && !this.dragged && !this.carried) this.group.position.y += Math.sin(this.clock * 1.1) * 0.05;
+    this.orient();
+    if (this.marker) { // the gold ring stays over it, however it lies
+      this.marker.quaternion.copy(this.group.quaternion).invert();
+      this.marker.position.set(0, tallOf(this.entry) + 0.45, 0).applyQuaternion(this.marker.quaternion);
     }
-    this.group.rotation.set(0, turn, lean);
-    this.group.quaternion.premultiply(this.tumble);
+    if (!this.soft || !this.entry.links) return;
+    const scale = this.size * this.base;
+    // What hangs in the water stirs in the current the filter makes: a slow wave
+    // runs down it. (Drawn only, so that it costs the physics nothing.)
+    const sway = this.buoyancy === 'hang' && !this.dragged && !this.carried;
+    this.entry.links.forEach((link, index) => {
+      link.group.position.copy(link.center).sub(this.entry.center).divideScalar(scale).add(this.middle);
+      link.group.quaternion.copy(link.turn);
+      if (!sway) return;
+      const phase = this.clock * 1.7 - index * 0.6;
+      link.group.position.z += Math.sin(phase) * 0.2 / scale;
+      link.group.position.y += Math.sin(phase * 0.6) * 0.06 / scale;
+    });
   }
 
   dispose() {
@@ -611,21 +611,36 @@ class Things {
     this.daylight = new Daylight(scene);
   }
 
-  // Makes room for one more: the oldest of that kind goes when the tank is full.
-  // Stones and puzzles count as toys.
+  // Makes room for one more model or food creature: the oldest of that kind goes
+  // when the tank is full. (Toys, stones and plants are never taken out: see roomFor.)
   makeRoom(kind) {
     const limit = Math.max(1, this.limits[kind]);
     if (kind === 'food') {
       while (this.food.length >= limit) this.removeFood(this.food.find((food) => !food.held && !food.boxed) ?? this.food[0]);
       return;
     }
-    const same = () => this.models.filter((model) => (kind === 'toys' ? model.toy : !model.toy));
+    const same = () => this.models.filter((model) => !model.toy);
     for (let list = same(); list.length >= limit; list = same()) this.removeSolid(list[0].entry);
   }
 
-  // Puts in something built from a toy description.
-  place(toy, name) {
-    this.makeRoom('toys');
+  // How many 'toys' (puzzles too) or loose 'stones' are in the tank. A lid taken
+  // off is part of its jar or pot, so it is not counted.
+  countOf(kind) {
+    return this.models.filter((model) => model.toy && !model.toy.isLid && !!model.toy.stone === (kind === 'stones')).length;
+  }
+
+  // True when one more toy, stone or plant may go in; says why when it may not.
+  roomFor(kind) {
+    if (this.limits.unlimited || this.countOf(kind) < Math.max(1, this.limits[kind])) return true;
+    this.onFull?.(kind);
+    return false;
+  }
+
+  // Puts in something built from a toy description, or nothing when the tank is
+  // full of its kind. `kept` is for what was in the tank already (the ball let out
+  // of a jar, everything in a saved tank): the limit never stops that, or a lid.
+  place(toy, name, kept = false) {
+    if (!kept && !toy.isLid && !this.roomFor(toy.stone ? 'stones' : 'toys')) return null;
     const model = new Model(this.scene, this.world, buildToy(toy), name, false, toy);
     this.models.push(model);
     this.world.pickables.push(model.group);
@@ -643,10 +658,10 @@ class Things {
   }
 
   // Drops in one of the ready-made toys.
-  addToy(id) {
+  addToy(id, kept = false) {
     const toy = TOYS.find((entry) => entry.id === id);
     if (!toy) return null;
-    return this.place(toy, `the ${toy.name}`);
+    return this.place(toy, `the ${toy.name}`, kept);
   }
 
   // The octopus squirts a toy away with water from its siphon.
@@ -661,7 +676,8 @@ class Things {
 
   addFood(kind, alive, at) {
     this.makeRoom('food');
-    const spot = at ?? new THREE.Vector3((Math.random() - 0.5) * 18, TANK.height - 3, (Math.random() - 0.3) * 11);
+    const spot = at ?? new THREE.Vector3((Math.random() - 0.5) * TANK.width * 0.5625, TANK.height - 3,
+      (Math.random() - 0.3) * TANK.depth * 0.5);
     const food = new Food(this.scene, this.world, kind, alive, spot);
     this.food.push(food);
     return food;
@@ -691,26 +707,52 @@ class Things {
     }
   }
 
-  // The nearest piece of food worth going after.
-  tempting(from) {
+  // The nearest piece of food worth going after. `wants(food)` says which this
+  // animal eats or can reach; `asker` is the animal, so that what it has left to
+  // another is passed over.
+  tempting(from, wants = null, asker = null) {
     let best = null;
     let bestDistance = Infinity;
     for (const food of this.food) {
       if (food.held || food.boxed || food.dragged || food.ignoreFor > 0) continue;
-      if (food.position.y > 7 && !(food.alive && food.spec.swims)) continue; // still sinking
+      if ((asker && food.shunnedBy.has(asker)) || (wants && !wants(food))) continue;
+      // Still sinking. (The octopus will climb for what holds on to rock or glass.)
+      const holding = asker instanceof Octopus && food.crawler && food.crawler.on !== 'water';
+      if (food.position.y > 7 && !holding && !(food.alive && food.spec.swims)) continue;
       const distance = food.position.distanceTo(from);
       if (distance < bestDistance) { best = food; bestDistance = distance; }
     }
     return best;
   }
 
-  update(dt, octopus) {
+  // ---- animals and their food ----
+  // Takes hold of a piece: false if another has it, or it is shut away or gone.
+  // Whoever holds it then moves its `position` each step.
+  claim(food, animal) {
+    if (!food.present || food.held || food.boxed) return false;
+    food.held = true;
+    food.holder = animal;
+    return true;
+  }
+
+  letGo(food) {
+    food.held = false;
+    food.holder = null;
+    food.struggle = 0;
+  }
+
+  // Leaves a piece to others for a while.
+  shun(food, animal, seconds) { food.shunnedBy.set(animal, seconds); }
+
+  // `movers`: the animals (or one of them), which food flees and toys give way to.
+  update(dt, movers) {
     this.food = this.food.filter((food) => food.present); // eaten food drops off the list
-    for (const food of this.food) food.update(dt, octopus);
+    for (const food of this.food) food.update(dt, movers);
     for (const model of this.models) {
-      model.update(dt, octopus);
+      model.update(dt, movers);
       if (model.surfaced) { model.surfaced = false; this.puffs.emit(model.entry.center, new THREE.Vector3(0, -0.4, 0), 12); }
     }
+    this.world.physics.step(dt);
     for (const scrap of this.scraps) scrap.update(dt);
     this.morsels.update(dt);
     this.puffs.update(dt);

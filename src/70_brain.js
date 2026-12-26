@@ -30,6 +30,7 @@ const WHY = {
   bored: 'In this app a thing loses its interest the longer it has been explored. Moving it helps.',
   squeeze: 'Real octopuses thread one or two arms through a narrow hole, then more, then pull head and body after (lab study, 2026). The space between their eyes limits them more than the beak does.',
   climb: 'In this app its suckers hold glass and rock but not sand, and let go one at a time.',
+  climbAfter: 'Its suckers hold bare glass, so it can follow a snail or a starfish straight up the side of the tank.',
 };
 
 function weightedPick(list, weightOf) {
@@ -71,6 +72,20 @@ function visitSpot(world, interest, octopus) {
   const stand = touch.clone().addScaledVector(out, 1.8);
   stand.y = world.surfaceHeight(stand.x, stand.z);
   return { stand, touch };
+}
+
+// The pane a piece of food is holding on to, if it is too high to reach from the sand.
+// `on` is the pane the octopus is climbing: it stays with that one, round a corner.
+function paneHolding(food, world, on = null) {
+  const at = food.position;
+  if (!food.crawler || food.crawler.on === 'water' || at.y - world.floorHeight(at.x, at.z) < (on ? 2.2 : 3)) return null;
+  let best = null;
+  let least = 1.6;
+  for (const wall of Object.values(GLASS_WALLS)) {
+    const gap = wallHalf(wall.axis) - wall.sign * at[wall.axis] - (wall.side === on ? 0.6 : 0);
+    if (gap < least) { least = gap; best = wall.side; }
+  }
+  return best;
 }
 
 const BEHAVIOURS = {
@@ -190,7 +205,7 @@ const BEHAVIOURS = {
   hunt: {
     start(brain, food) {
       const octopus = brain.octopus;
-      brain.plan = { food, stage: 'notice', clock: 0, misses: 0, left: 60, repath: 0 };
+      brain.plan = { food, stage: 'notice', clock: 0, misses: 0, left: 60 * tankScale(), repath: 0 };
       octopus.excitement = 1;
       octopus.settle();
       brain.say(`Has spotted the ${food.label}`, WHY.spot);
@@ -209,12 +224,18 @@ const BEHAVIOURS = {
         if (octopus.lastMeal === food) brain.say(`Finished the ${food.label}`, WHY.discard);
         return true;
       }
+      if (food.held && food.holder !== octopus) {       // another animal has it
+        if (['chase', 'strike', 'hover'].includes(octopus.mode)) octopus.parachute();
+        octopus.endStrike();
+        brain.say(`Another got the ${food.label} first`);
+        return true;
+      }
       plan.left -= dt;
       plan.clock += dt;
       const fleeing = food.alive && food.spec.swims; // something it has to chase
       const giveUp = (why) => {
         food.ignoreFor = 25;
-        if (octopus.mode === 'chase' || octopus.mode === 'strike' || octopus.mode === 'hover') octopus.parachute();
+        if (['chase', 'strike', 'hover', 'climb'].includes(octopus.mode)) octopus.parachute();
         brain.say(`Gives up on the ${food.label} for now`, why);
         return true;
       };
@@ -247,10 +268,40 @@ const BEHAVIOURS = {
           }
           return false;
         }
+        const side = paneHolding(food, brain.world);
+        if (side) { // up the glass: to the foot of that pane, then up after it
+          const wall = GLASS_WALLS[side];
+          const room = wallHalf(wall.other) - 2.4;
+          const foot = new THREE.Vector3();
+          foot[wall.axis] = wall.sign * (wallHalf(wall.axis) - 2.4);
+          foot[wall.other] = clamp(food.position[wall.other], -room, room);
+          foot.y = brain.world.floorHeight(foot.x, foot.z);
+          const off = Math.hypot(foot.x - octopus.position.x, foot.z - octopus.position.z);
+          if (off < 1.6) {
+            octopus.startClimb(side, food);
+            step('climb');
+          } else if (off > 14) {
+            octopus.swimTo(foot);
+            brain.say(`Jetting toward the ${food.label}`, 'It is far away.');
+          } else {
+            plan.repath -= dt;
+            if (plan.repath <= 0 || octopus.mode !== 'crawl') { plan.repath = 0.5; octopus.crawlTo(foot); }
+            brain.say(`Crawling to the glass under the ${food.label}`, WHY.approach);
+          }
+          return false;
+        }
         if (flat > 14) { octopus.swimTo(food.position.clone()); brain.say(`Jetting toward the ${food.label}`, 'It is far away.'); return false; }
         const nearly = wary ? 4.4 : 3.4;
-        if (flat < nearly && food.position.y < 5) {
-          if (wary || food.kind === 'clam') {
+        const rise = food.position.y - octopus.position.y;
+        const holds = !!food.crawler && food.crawler.on !== 'water'; // (what is only sinking it waits for)
+        if (flat < nearly && rise >= 3.5 && holds && brain.world.surfaceHeight(food.position.x, food.position.z) < food.position.y - 3) {
+          // Nothing to climb under it: up through the water to it.
+          octopus.hoverAt(food.position.clone().setY(food.position.y - 1.4));
+          step('grab');
+          plan.arm = octopus.reachFor(food.position.clone(), 2, 'reach');
+          brain.say(`Rising to the ${food.label}`, WHY.approach);
+        } else if (flat < nearly && rise < 3.5) {
+          if (wary || food.spec.pounce) {
             octopus.pounceAt(food);
             step('pounce');
             brain.say(`Pouncing on the ${food.label}`, WHY.pounce);
@@ -303,15 +354,32 @@ const BEHAVIOURS = {
         if (plan.misses >= 4) return giveUp('It got away too many times.');
         step('approach');
         brain.say(`The ${food.label} got away`, 'It will try again.');
+      } else if (plan.stage === 'climb') {
+        const on = octopus.mode === 'climb' ? octopus.climbing.wall.side : null;
+        if (!on || paneHolding(food, brain.world, on) !== on) { // it moved off
+          if (octopus.mode === 'climb') octopus.parachute();
+          step('approach');
+          return false;
+        }
+        brain.say(`Climbing the glass after the ${food.label}`, WHY.climbAfter);
+        if (plan.clock > 45) return giveUp('It could not get to it.');
+        const away = food.position.distanceTo(octopus.position);
+        if (away < 4.5) {
+          if (plan.arm?.activity !== 'reach') plan.arm = octopus.reachFor(food.position.clone(), 2, 'reach');
+          else plan.arm.target.copy(food.position);
+          const touching = plan.arm?.nodes.some((node, joint) => joint > 8 && node.distanceTo(food.position) < food.radius + 0.55);
+          if ((touching || away < 2.2) && octopus.catchFood(food)) return false;
+        }
       } else if (plan.stage === 'grab') {
         const arm = plan.arm;
+        if (octopus.mode === 'hover') octopus.hoverAt(food.position.clone().setY(food.position.y - 1.4));
         if (arm?.activity === 'reach') {
           arm.target.copy(food.position);
           const near = arm.nodes.some((node, joint) => joint > 8 && node.distanceTo(food.position) < food.radius + 0.55);
           if (near && octopus.catchFood(food)) return false;
         }
         if (plan.clock > 5) {
-          if (flat < 4 && octopus.catchFood(food)) return false;
+          if (flat < 4 && food.position.y - octopus.position.y < 3.5 && octopus.catchFood(food)) return false;
           step('approach');
         } else if (!arm || arm.activity !== 'reach') {
           plan.arm = octopus.reachFor(food.position.clone(), 2, 'reach');
@@ -408,7 +476,7 @@ const BEHAVIOURS = {
   climb: {
     start(brain) {
       const octopus = brain.octopus;
-      const spot = new THREE.Vector3(clamp(octopus.position.x, -8, 8), 0, TANK.depth / 2 - 2.4);
+      const spot = new THREE.Vector3(clamp(octopus.position.x, 8 - TANK.width / 2, TANK.width / 2 - 8), 0, TANK.depth / 2 - 2.4);
       spot.y = brain.world.floorHeight(spot.x, spot.z);
       brain.plan = { stage: 'go', spot };
       brain.left = 70;
@@ -451,7 +519,9 @@ const BEHAVIOURS = {
 };
 
 class Brain {
-  constructor(octopus, world, things) {
+  // `fresh` is false when other octopuses are already at work in the tank, so
+  // that what they remember of the things in it is left alone.
+  constructor(octopus, world, things, { fresh = true } = {}) {
     this.octopus = octopus;
     this.world = world;
     this.things = things;
@@ -468,7 +538,8 @@ class Brain {
     this.calmFor = 0;          // seconds until it can be startled again
     this.lookClock = 0;
     this.lookAt = null;        // something it means to go and see when it is free
-    for (const { thing } of world.rocks) { // a new one has handled nothing yet
+    this.wants = null;         // which food it will go for (null: any)
+    for (const { thing } of fresh ? world.rocks : []) { // a new one has handled nothing yet
       if (thing) Object.assign(thing, { handledAt: undefined, outOfReach: undefined, played: undefined });
     }
     this.begin('watch');
@@ -603,7 +674,7 @@ class Brain {
     const occupied = octopus.mode === 'squeeze' || octopus.mode === 'climb'; // finishes that first
     const errand = this.order === 'squeeze' || this.order === 'climb';
     if (this.current !== 'hunt' && !octopus.meal && !occupied && !errand && this.noHunt <= 0 && octopus.hunger > 0.15) {
-      const food = this.things.tempting(octopus.position);
+      const food = this.things.tempting(octopus.position, this.wants, octopus);
       if (food) this.begin('hunt', food);
     }
     if (this.current === 'hunt') {

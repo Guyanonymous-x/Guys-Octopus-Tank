@@ -25,29 +25,3 @@ function shiftColour(hex, hueShift, lightShift) {
   colour.setHSL((parts.h + hueShift + 1) % 1, parts.s, clamp(parts.l * (1 + lightShift), 0, 1));
   return `#${colour.getHexString()}`;
 }
-
-// One particular animal of a kind. Seed 0 is the textbook example; any other
-// seed gives an individual with its own size, shade and temperament.
-function makeIndividual(speciesId, seed) {
-  const { ranges, ...kind } = OCTOPUS_PROFILES.get(speciesId);
-  const profile = structuredClone(kind);
-  profile.seed = seed;
-  const random = seededRandom(seed * 7919 + 17);
-  const amount = seed === 0 ? 0 : 1;
-  const spread = (width) => (random() * 2 - 1) * width * amount;
-  const vary = profile.variation;
-
-  const size = 1 + spread(vary.size);
-  profile.body.scale *= size;
-  profile.arms.eachScale = Array.from({ length: profile.arms.count }, () => 1 + spread(vary.armLength));
-
-  const hueShift = spread(vary.hue);
-  const lightShift = spread(vary.lightness);
-  for (const part of ['skin', 'dark', 'light', 'belly']) {
-    profile.look[part] = shiftColour(profile.look[part], hueShift, lightShift);
-  }
-  for (const trait of Object.keys(profile.temperament)) {
-    profile.temperament[trait] = clamp(profile.temperament[trait] + spread(vary.temperament), 0.05, 1);
-  }
-  return profile;
-}

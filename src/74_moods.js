@@ -14,13 +14,23 @@ Object.assign(WHY, {
 // Down into its den; false until it is there.
 function reachDen(brain, gait = 'crawl') {
   const octopus = brain.octopus;
-  const den = denSpot(brain.world);
-  if (flatGap(den, octopus.position) < 1.5 && octopus.mode !== 'land' && octopus.mode !== 'swim') {
+  const den = denSpot(brain.world, brain.octopus);
+  const home = octopus.denAt?.door ? octopus.denAt : null;       // inside a hide
+  if (flatGap(den, octopus.position) < (home ? 1.1 : 1.5) && octopus.mode !== 'land' && octopus.mode !== 'swim') {
     octopus.settle();
     return true;
   }
-  goTo(brain, den, gait);
+  goTo(brain, home ? denApproach(brain.world, home, octopus.position) : den, gait);
   return false;
+}
+
+// The next spot on the way into a hide: round to its mouth first, then in.
+function denApproach(world, home, from) {
+  const aside = Math.abs((from.x - home.door.x) * home.out.z - (from.z - home.door.z) * home.out.x);
+  const ahead = (from.x - home.door.x) * home.out.x + (from.z - home.door.z) * home.out.z;
+  const lined = (aside < 1.1 && ahead > -2.5) || flatGap(home.porch, from) < 1.1;
+  const spot = lined ? { x: home.x - home.out.x * 0.7, z: home.z - home.out.z * 0.7 } : home.porch;
+  return new THREE.Vector3(spot.x, world.floorHeight(spot.x, spot.z), spot.z);
 }
 
 // Arms drawn in close. One that has finished a twitch is drawn in again.
@@ -70,7 +80,7 @@ Object.assign(BEHAVIOURS, {
         brain.things.ink.squirt(octopus.position, away.clone().negate()); // left behind, toward the danger
       }
       // To the den, unless the danger is there: then as far from it as it can.
-      let spot = denSpot(brain.world);
+      let spot = denSpot(brain.world, brain.octopus);
       if (flatGap(spot, fright.from) < 5) {
         for (let attempt = 0; attempt < 12 && flatGap(spot, fright.from) < 9; attempt++) spot = randomSandSpot(brain.world, 4);
       }
@@ -295,7 +305,7 @@ Object.assign(Brain.prototype, {
       if (model.dragged) {
         if (speed < 4.5) continue;
       } else {
-        const over = Math.hypot(center.x - octopus.position.x, center.z - octopus.position.z) < Math.max(model.entry.radii.x, model.entry.radii.z) + 1.3;
+        const over = Math.hypot(center.x - octopus.position.x, center.z - octopus.position.z) < widthOf(model.entry) + 1.3;
         if (!over || center.y < octopus.position.y + 0.5 || speed < 1.2) continue;
       }
       const level = model.size3 * 0.35 + Math.min(speed, 8) / 12;

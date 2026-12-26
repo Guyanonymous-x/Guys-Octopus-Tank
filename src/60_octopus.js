@@ -1,4 +1,15 @@
 // The whole animal: where its body is, how it travels, and what each arm is told.
+
+// The four panes of glass, for climbing: which way each one lies from the middle
+// of the tank, how the octopus turns to lie on it, and which way is its right.
+const GLASS_WALLS = {
+  front: { side: 'front', axis: 'z', other: 'x', sign: 1, yaw: 0, along: 1 },
+  back: { side: 'back', axis: 'z', other: 'x', sign: -1, yaw: Math.PI, along: -1 },
+  left: { side: 'left', axis: 'x', other: 'z', sign: -1, yaw: -Math.PI / 2, along: 1 },
+  right: { side: 'right', axis: 'x', other: 'z', sign: 1, yaw: Math.PI / 2, along: -1 },
+};
+const wallHalf = (axis) => (axis === 'x' ? TANK.width : TANK.depth) / 2;
+
 class Octopus {
   constructor(scene, world, profile, start = new THREE.Vector3(0, 2, 2)) {
     this.world = world;
@@ -26,7 +37,7 @@ class Octopus {
     this.mode = 'settle';
     this.narrow = 0;               // 0 = its own shape, 1 = squeezed thin
     this.passage = null;           // while squeezing through the gap
-    this.climbing = null;          // while on the front glass
+    this.climbing = null;          // while on the glass
     this.near = { share: 0, other: 0, x: 0, y: 0, z: 0, distance: 0 };
     this.goal = new THREE.Vector3().copy(this.position);
     this.focus = new THREE.Vector3(0, 6, 30);
@@ -108,7 +119,7 @@ class Octopus {
 
   dispose() {
     this.ungrasp();
-    if (this.meal) this.meal.food.held = false;
+    if (this.meal) Object.assign(this.meal.food, { held: false, holder: null });
     this.group.removeFromParent();
     this.group.traverse((thing) => thing.geometry?.dispose());
     for (const material of Object.values(this.materials)) material.dispose();
@@ -144,7 +155,11 @@ class Octopus {
 
   suckerSide(arm, out) {
     if (['swim', 'chase', 'strike'].includes(this.mode)) return this.radial(arm.angle, out).negate();
-    if (this.mode === 'climb') return out.set(0, 0, 1);
+    if (this.mode === 'climb') { // toward the pane it is on
+      const { axis, sign } = this.climbing.wall;
+      out.set(0, 0, 0)[axis] = sign;
+      return out;
+    }
     return out.set(0, -1, 0);
   }
 
@@ -250,23 +265,39 @@ class Octopus {
     }
   }
 
-  // Up the front glass, holding with its suckers.
-  startClimb() {
+  // The sand at the foot of a pane, `along` it.
+  floorAtWall(wall, along) {
+    const spot = { [wall.axis]: wall.sign * (wallHalf(wall.axis) - 1), [wall.other]: along };
+    return this.world.floorHeight(spot.x, spot.z);
+  }
+
+  // Up a pane of glass, holding with its suckers: the front one to show you, or
+  // whichever one `prey` is on, following it.
+  startClimb(side = 'front', prey = null) {
+    const wall = GLASS_WALLS[side];
     this.mode = 'climb';
     this.arrived = false;
-    const floor = this.world.floorHeight(this.position.x, TANK.depth / 2 - 1);
-    this.climbing = { x: clamp(this.position.x, -9, 9), height: floor + 2.2, top: 8.6, resting: 0, next: 0, last: null };
+    const room = wallHalf(wall.other) - (prey ? 2.4 : 7);
+    const along = clamp((prey ?? this).position[wall.other], -room, room);
+    const floor = this.floorAtWall(wall, along);
+    this.climbing = {
+      wall, prey, along, height: prey ? Math.max(floor + 1.8, this.position.y) : floor + 2.2, top: TANK.height - 5.4,
+      resting: 0, next: 0, last: null,
+    };
     for (const arm of this.arms) if (!arm.holding) arm.start('climb', { target: this.holdSpot(arm), situation: 'crawl' });
   }
 
   // Where this arm would like its next hold on the glass.
   holdSpot(arm) {
     const reach = arm.length * 0.62;
-    const floor = this.world.floorHeight(this.position.x, TANK.depth / 2 - 1) + 0.2;
-    return new THREE.Vector3(
-      clamp(this.position.x + Math.sin(arm.angle) * reach, -TANK.width / 2 + 0.5, TANK.width / 2 - 0.5),
-      clamp(this.position.y + Math.cos(arm.angle) * reach + 0.9, floor, TANK.height - 0.8),
-      TANK.depth / 2 - 0.1);
+    const { wall } = this.climbing;
+    const room = wallHalf(wall.other) - 0.5;
+    const floor = this.floorAtWall(wall, this.position[wall.other]) + 0.2;
+    const spot = new THREE.Vector3();
+    spot[wall.other] = clamp(this.position[wall.other] + wall.along * Math.sin(arm.angle) * reach, -room, room);
+    spot[wall.axis] = wall.sign * (wallHalf(wall.axis) - 0.1);
+    spot.y = clamp(this.position.y + Math.cos(arm.angle) * reach + 0.9, floor, TANK.height - 0.8);
+    return spot;
   }
 
   // One arm at a time takes a new hold: whichever is furthest from where it should be.
@@ -274,7 +305,7 @@ class Octopus {
     let chosen = null;
     let furthest = 0;
     for (const arm of this.arms) {
-      if (arm.holding || arm === this.climbing.last) continue;
+      if (arm.holding || arm.activity === 'reach' || arm === this.climbing.last) continue;
       const off = arm.nodes[arm.segments].distanceTo(this.holdSpot(arm)) + Math.cos(arm.angle) * 0.6 + Math.random();
       if (off > furthest) { chosen = arm; furthest = off; }
     }
@@ -306,9 +337,11 @@ class Octopus {
   // Arms take hold of a thing. It then goes wherever they hold it, until let go.
   grasp(entry, count = 3) {
     this.ungrasp();
+    if (entry.thing.holder && entry.thing.holder !== this) return; // another has it
     const arms = this.nearestArms(entry.center, count);
     for (const arm of arms) arm.start('haul', { rock: entry, situation: 'carry' });
     entry.thing.carried = true;
+    entry.thing.holder = this;
     this.grasped = { entry, arms };
   }
 
@@ -317,15 +350,17 @@ class Octopus {
     const held = this.grasped?.entry;
     if (!held) return;
     held.center.lerp(point, ease(rate, dt));
-    const { center, radii } = held;
-    center.x = clamp(center.x, -TANK.width / 2 + radii.x, TANK.width / 2 - radii.x);
-    center.z = clamp(center.z, -TANK.depth / 2 + radii.z, TANK.depth / 2 - radii.z);
-    center.y = clamp(center.y, this.world.floorHeight(center.x, center.z) + radii.y * 0.9, TANK.height - 0.3);
+    const center = held.center;
+    const span = held.span ?? held.radii;           // how far it reaches as it lies
+    center.x = clamp(center.x, -TANK.width / 2 + span.x, TANK.width / 2 - span.x);
+    center.z = clamp(center.z, -TANK.depth / 2 + span.z, TANK.depth / 2 - span.z);
+    center.y = clamp(center.y, this.world.floorHeight(center.x, center.z) + span.y * 0.9, TANK.height - 0.3);
   }
 
   ungrasp() {
     if (!this.grasped) return;
     const { entry, arms } = this.grasped;
+    entry.thing.holder = null;
     entry.thing.letGo();
     for (const arm of arms) if (arm.activity === 'haul') arm.start('rest');
     this.grasped = null;
@@ -410,9 +445,11 @@ class Octopus {
 
   // The ground it rides on: what is under it, or just ahead if that is higher.
   groundBelow() {
+    // By the hide it dens in, it goes along the floor inside, not over the roof.
+    const skip = this.denAt?.door && flatGap(this.position, this.denAt) < 3 ? this.denHide?.entry : undefined;
     return Math.max(
-      this.world.surfaceHeight(this.position.x, this.position.z),
-      this.world.surfaceHeight(this.position.x + this.travel.x * 1.6, this.position.z + this.travel.z * 1.6));
+      this.world.surfaceHeight(this.position.x, this.position.z, skip),
+      this.world.surfaceHeight(this.position.x + this.travel.x * 1.6, this.position.z + this.travel.z * 1.6, skip));
   }
 
   moveBody(dt) {
@@ -502,26 +539,35 @@ class Octopus {
       else if (passage.clock > 25) { this.mode = 'settle'; this.arrived = true; this.armsDo('rest'); }
     } else if (this.mode === 'climb') {
       const climb = this.climbing;
-      const glass = TANK.depth / 2 - 0.65;
-      velocity.x = (climb.x - this.position.x) * 1.2;
-      velocity.z = (glass - this.position.z) * 1.4;
-      if (this.position.z > glass - 0.4) climb.height = Math.min(climb.top, climb.height + 0.42 * dt);
+      const { axis, other, sign } = climb.wall;
+      const glass = sign * (wallHalf(axis) - 0.65);
+      velocity[other] = (climb.along - this.position[other]) * 1.2;
+      velocity[axis] = (glass - this.position[axis]) * 1.4;
+      const onIt = (this.position[axis] - glass) * sign > -0.4;
+      if (climb.prey) { // after it: along the pane, and up or down to just under it
+        const room = wallHalf(other) - 2.4;
+        climb.along = clamp(climb.prey.position[other], -room, room);
+        const wanted = clamp(climb.prey.position.y - 1.4, this.floorAtWall(climb.wall, climb.along) + 1.8, TANK.height - 2);
+        if (onIt) climb.height += clamp(wanted - climb.height, -0.9 * dt, 0.9 * dt);
+      } else if (onIt) climb.height = Math.min(climb.top, climb.height + 0.42 * dt);
       velocity.y = clamp((climb.height - this.position.y) * 2, -1.5, 1.5);
       climb.next -= dt;
       if (climb.next <= 0) { climb.next = 0.75; this.newHold(); }
-      if (climb.height >= climb.top) climb.resting += dt;
+      if (!climb.prey && climb.height >= climb.top) climb.resting += dt;
       if (climb.resting > 3) this.parachute();
     } else {
       velocity.x *= Math.exp(-(this.mode === 'land' ? 1.1 : 2.1) * dt);
       velocity.z *= Math.exp(-(this.mode === 'land' ? 1.1 : 2.1) * dt);
       const low = this.mode === 'crawl' && this.gait === 'stalk' ? 0.7 : 1; // hugs the sand
-      let rest = ground + motion.rideHeight * this.profile.body.scale * low * (1 - 0.45 * this.crouched) + this.raised;
+      // inside the hide it dens in, it keeps low under the roof
+      const ducked = this.denAt?.door && flatGap(this.position, this.denAt) < 1.5 ? Math.max(this.crouched, 0.8) : this.crouched;
+      let rest = ground + motion.rideHeight * this.profile.body.scale * low * (1 - 0.45 * ducked) + this.raised;
       if (this.mode === 'settle') rest += Math.sin(this.time * 0.7) * 0.06 - 0.12;
       if (this.mode === 'land') {
         // Parachutes down with arms and web spread.
         velocity.y += (clamp((rest - this.position.y) * 1.3, -2.2, 2) - velocity.y) * ease(2.2, dt);
         this.landClock = (this.landClock ?? 0) + dt;
-        if (Math.abs(this.position.y - rest) < 0.35 || this.landClock > 7) {
+        if (Math.abs(this.position.y - rest) < 0.35 || this.landClock > Math.max(7, TANK.height / 2)) {
           this.mode = 'settle';
           this.arrived = true;
           this.armsDo('rest');
@@ -534,11 +580,26 @@ class Octopus {
     this.pulse += (pulse - this.pulse) * ease(5, dt);
 
     this.position.addScaledVector(velocity, dt);
-    this.position.x = clamp(this.position.x, -TANK.width / 2 + 2.4, TANK.width / 2 - 2.4);
-    // Only a climber goes right up to the front glass; after that it eases back.
-    const front = TANK.depth / 2 - 2.4;
-    if (this.mode !== 'climb' && this.position.z > front) this.position.z += (front - this.position.z) * ease(2.5, dt);
-    this.position.z = clamp(this.position.z, -front, TANK.depth / 2 - 0.5);
+    // Only a climber goes right up to the glass; after that it eases back.
+    if (this.mode === 'climb') this.offGlass = true;
+    if (this.offGlass) {
+      let close = false;
+      for (const axis of ['x', 'z']) {
+        const half = wallHalf(axis);
+        const limit = half - 2.4;
+        if (this.mode !== 'climb' && Math.abs(this.position[axis]) > limit) {
+          this.position[axis] += (Math.sign(this.position[axis]) * limit - this.position[axis]) * ease(2.5, dt);
+          close = true;
+        }
+        this.position[axis] = clamp(this.position[axis], 0.5 - half, half - 0.5);
+      }
+      if (this.mode !== 'climb' && !close) this.offGlass = false;
+    } else {
+      this.position.x = clamp(this.position.x, -TANK.width / 2 + 2.4, TANK.width / 2 - 2.4);
+      const front = TANK.depth / 2 - 2.4;
+      if (this.position.z > front) this.position.z += (front - this.position.z) * ease(2.5, dt);
+      this.position.z = clamp(this.position.z, -front, TANK.depth / 2 - 0.5);
+    }
     const floor = this.world.floorHeight(this.position.x, this.position.z) + 0.7;
     this.position.y = clamp(this.position.y, floor, TANK.height - 2);
   }
@@ -586,7 +647,7 @@ class Octopus {
     } else if (this.mode === 'squeeze') {
       wantedHeading = this.passage.direction > 0 ? 0 : Math.PI;
     } else if (this.mode === 'climb') {
-      wantedHeading = 0;
+      wantedHeading = 0; // head up the pane
     } else {
       const toFocus = Math.atan2(this.focus.x - this.position.x, this.focus.z - this.position.z);
       const off = Math.atan2(Math.sin(toFocus - this.heading), Math.cos(toFocus - this.heading));
@@ -597,13 +658,16 @@ class Octopus {
     this.heading += clamp(turning, -1, 1) * this.profile.motion.turnRate * quick * dt;
 
     // Against the glass its underside faces out, so its back points into the tank.
-    const onGlass = this.mode === 'climb' && this.position.z > TANK.depth / 2 - 2.6;
+    const wall = this.mode === 'climb' ? this.climbing.wall : null;
+    const onGlass = !!wall && wall.sign * this.position[wall.axis] > wallHalf(wall.axis) - 2.6;
     const up = onGlass ? new THREE.Vector3(0, 0, -1) : new THREE.Vector3(this.velocity.x * 0.06, 1, this.velocity.z * 0.06).normalize();
     up.lerp(this.travel, this.swimBlend).normalize();
     // Striking, its underside and arms lead.
     if (this.mode === 'strike') up.copy(AXIS_UP).addScaledVector(this.strikeAim, -1.1).normalize();
     const target = this.turn.setFromUnitVectors(AXIS_UP, up)
       .multiply(new THREE.Quaternion().setFromAxisAngle(AXIS_UP, this.heading));
+    // Worked out for the front pane, then turned round to the one it is on.
+    if (onGlass && wall.yaw) target.premultiply(new THREE.Quaternion().setFromAxisAngle(AXIS_UP, wall.yaw));
     const crown = this.body.crown;
     crown.quaternion.slerp(target, ease(this.mode === 'climb' ? 2.2 : 4.5, dt));
     crown.position.copy(this.position);

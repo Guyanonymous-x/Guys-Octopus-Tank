@@ -6,7 +6,7 @@
 const INDIVIDUAL_FORMAT = 'octopus-individual';
 const INDIVIDUAL_STORE = 'octopusIndividuals'; // where the browser keeps your octopuses
 const TIMES = ['dusk', 'day', 'night', 'dawn'];
-const FOODS = ['any', 'crab', 'shrimp', 'fish', 'clam'];
+const FOODS = ['any', ...foodKinds().filter((kind) => !FOOD_KINDS[kind].eaters || FOOD_KINDS[kind].eaters.includes('octopus'))];
 const SIDES = ['either', 'left', 'right'];
 
 // Where a range comes from. 'source': the range itself is published. 'seen':
@@ -64,7 +64,7 @@ const TRAITS = [
 
   { key: 'busy', group: 'Habits', label: 'Busiest time', choices: TIMES, usual: 'dusk', basis: 'source', from: 'time', words: (value) => value },
   { key: 'side', group: 'Habits', label: 'Favourite eye and arms', choices: SIDES, usual: 'either', basis: 'source', from: 'side', words: (value) => value },
-  { key: 'food', group: 'Habits', label: 'Favourite food', choices: FOODS, usual: 'any', basis: 'guess', words: (value) => (value === 'fish' ? 'small fish' : value) },
+  { key: 'food', group: 'Habits', label: 'Favourite food', choices: FOODS, usual: 'any', basis: 'guess', words: (value) => FOOD_KINDS[value]?.name ?? value },
   { key: 'appetite', group: 'Habits', label: 'Appetite', min: 0.7, max: 1.45, step: 0.01, usual: 1, spread: 0.3, basis: 'guess', low: 'picky eater', high: 'greedy' },
 ];
 
@@ -315,12 +315,12 @@ Object.assign(Octopus.prototype, {
 
   // A favourite food is worth going further for.
   const tempting = Things.prototype.tempting;
-  Things.prototype.tempting = function (from) {
-    const nearest = tempting.call(this, from);
+  Things.prototype.tempting = function (from, wants = null, asker = null) {
+    const nearest = tempting.call(this, from, wants, asker);
     if (!nearest || !this.favourite || this.favourite === 'any' || nearest.kind === this.favourite) return nearest;
     const all = this.food;
     this.food = all.filter((food) => food.kind === this.favourite);
-    const liked = tempting.call(this, from);
+    const liked = tempting.call(this, from, wants, asker);
     this.food = all;
     return liked && liked.position.distanceTo(from) < nearest.position.distanceTo(from) * 1.5 + 4 ? liked : nearest;
   };

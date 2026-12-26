@@ -3,6 +3,18 @@ const MOST_MARKS = 600;
 const MOST_DUST = 160;
 const MARK_SECONDS = 22;
 
+// The parts of an octopus that drag over the sand.
+function octopusStirPoints(octopus) {
+  const points = [];
+  for (const arm of octopus.arms) {
+    for (const share of [0.55, 0.78, 0.96]) {
+      const node = arm.nodes[Math.round(arm.segments * share)];
+      points.push({ key: node, point: node, radius: arm.radiusAt(share) });
+    }
+  }
+  return points;
+}
+
 class SandTrail {
   constructor(scene, world) {
     this.world = world;
@@ -24,6 +36,7 @@ class SandTrail {
     this.marks = [];
     this.dust = [];
     this.last = new WeakMap(); // where each thing being watched was
+    this.wasHigh = new WeakMap(); // which animals were up in the water
     this.clock = 0;
     this.dummy = new THREE.Object3D();
   }
@@ -59,34 +72,35 @@ class SandTrail {
     if (moved / seconds > 2 && Math.random() < 0.12) this.puff(point.x, point.z, 3, 0.7);
   }
 
-  look(octopus, things, seconds) {
+  // `movers`: the animals in the tank, or one of them.
+  look(movers, things, seconds) {
     const floorUnder = (point) => point.y - this.world.floorHeight(point.x, point.z);
-    for (const arm of octopus.arms) {
-      for (const share of [0.55, 0.78, 0.96]) {
-        const node = arm.nodes[Math.round(arm.segments * share)];
-        this.touch(node, node, floorUnder(node), arm.radiusAt(share), seconds);
+    for (const mover of [movers].flat()) {
+      for (const { key, point, radius } of mover.stirPoints ? mover.stirPoints() : octopusStirPoints(mover)) {
+        this.touch(key, point, floorUnder(point), radius, seconds);
       }
+      // Coming down to the floor out of a swim or a drift.
+      const above = floorUnder(mover.position);
+      const was = this.wasHigh.get(mover) ?? false;
+      if (above < 2 && was) this.puff(mover.position.x, mover.position.z, 26, 2.2);
+      this.wasHigh.set(mover, above > 3 ? true : above < 2 ? false : was);
     }
-    // Coming down to the floor out of a swim or a drift.
-    const above = floorUnder(octopus.position);
-    if (above < 2 && this.wasHigh) this.puff(octopus.position.x, octopus.position.z, 26, 2.2);
-    this.wasHigh = above > 3 ? true : above < 2 ? false : this.wasHigh;
     for (const model of things.models) {
       const center = model.entry.center;
-      const height = floorUnder(center) - model.entry.radii.y;
+      const height = floorUnder(center) - tallOf(model.entry);
       if (model.buoyancy !== 'sink') continue;
       if (model.wasFalling && !model.falling) this.puff(center.x, center.z, 14, 1.4);
       model.wasFalling = model.falling && height > 0.5 ? true : model.falling ? model.wasFalling : false;
-      if (model.dragged || model.carried) this.touch(model, center, Math.max(0, height - 0.6), Math.min(0.5, model.entry.radii.x * 0.4), seconds);
+      if (model.dragged || model.carried) this.touch(model, center, Math.max(0, height - 0.6), Math.min(0.5, widthOf(model.entry) * 0.4), seconds);
     }
   }
 
-  update(dt, octopus, things) {
+  update(dt, movers, things) {
     this.markMesh.material.color.copy(this.markColour).multiply(SHARED.ambient.value);
     this.dustMesh.material.color.copy(this.dustColour).multiply(SHARED.ambient.value);
     this.clock += dt;
     if (this.clock >= 0.1) {
-      this.look(octopus, things, this.clock);
+      this.look(movers, things, this.clock);
       for (const mark of this.marks) mark.age += this.clock;
       while (this.marks.length && this.marks[0].age > MARK_SECONDS) this.marks.shift();
       this.marks.forEach((mark, place) => {

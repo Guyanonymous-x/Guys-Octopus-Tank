@@ -129,16 +129,18 @@ class OctopusArm {
     const spanX = rock.radii.x + radius;
     const spanY = rock.radii.y + radius;
     const spanZ = rock.radii.z + radius;
-    const acrossX = (parent.x - rock.center.x) / spanX;
-    const acrossY = (parent.y - rock.center.y) / spanY;
-    const acrossZ = (parent.z - rock.center.z) / spanZ;
+    // In the solid's own frame: it may be lying on its side.
+    const local = intoSolid(rock, scratch.hug.subVectors(parent, rock.center));
+    const acrossX = local.x / spanX;
+    const acrossY = local.y / spanY;
+    const acrossZ = local.z / spanZ;
     const level = Math.sqrt(acrossX * acrossX + acrossY * acrossY + acrossZ * acrossZ);
     const away = (level - 1) * Math.min(spanX, spanY, spanZ);
     if (away > 0.8 || level < 1e-3) { // not there yet: head for it
       want.lerp(scratch.toward.subVectors(this.aim, parent).normalize(), 0.45).normalize();
       return false;
     }
-    const normal = scratch.hug.set(acrossX / spanX, acrossY / spanY, acrossZ / spanZ).normalize();
+    const normal = outOfSolid(rock, scratch.hug.set(acrossX / spanX, acrossY / spanY, acrossZ / spanZ)).normalize();
     want.addScaledVector(normal, -want.dot(normal));
     if (want.lengthSq() < 0.01) want.crossVectors(normal, AXIS_UP);
     want.normalize().applyAxisAngle(normal, this.curlSide * 0.11);
@@ -364,16 +366,13 @@ class OctopusArm {
     const hollow = rock.thing?.toy?.hollow;
     if (hollow && this.through === rock) {
       const run = Math.sin(phase * 0.9) * 1.7;
-      out.copy(rock.center);
-      if (hollow === 'side') out.x += run * radii.x;
-      else out.y += Math.abs(run) * (radii.y + 0.4) - radii.y * 0.3;
-      return out;
+      if (hollow === 'side') out.set(run * radii.x, 0, 0);
+      else out.set(0, Math.abs(run) * (radii.y + 0.4) - radii.y * 0.3, 0);
+      return outOfSolid(rock, out).add(rock.center);
     }
     const around = phase * 0.8;
-    return out.set(
-      rock.center.x + Math.cos(around) * (radii.x + 0.05),
-      rock.center.y + (0.25 + 0.85 * Math.sin(phase * 1.3)) * radii.y,
-      rock.center.z + Math.sin(around) * (radii.z + 0.05));
+    out.set(Math.cos(around) * (radii.x + 0.05), (0.25 + 0.85 * Math.sin(phase * 1.3)) * radii.y, Math.sin(around) * (radii.z + 0.05));
+    return outOfSolid(rock, out).add(rock.center);
   }
 
   // Crawling: plant part of the arm near the body, then lengthen it to shove off.
@@ -471,8 +470,8 @@ class OctopusArm {
         const solid = this.gripSolid[index];
         if (solid?.thing && !world.rocks.includes(solid)) this.letGo(index);
         else {
-          scratch.held.copy(this.gripAt[index]);
-          if (solid?.thing) scratch.held.add(solid.center);
+          scratch.held.copy(this.gripAt[index]); // on a solid it goes where the solid goes, and turns with it
+          if (solid) outOfSolid(solid, scratch.held).add(solid.center);
           const strain = scratch.held.distanceTo(scratch.goal);
           if (strain > worstStrain) { worst = index; worstStrain = strain; }
           node.lerp(scratch.held, ease(16, dt));
@@ -487,7 +486,10 @@ class OctopusArm {
         if (Math.abs(across) > room) node.x -= (across - Math.sign(across) * room) * ease(12, dt);
       }
       // On the glass the arms lie flat against it.
-      if (octopus.mode === 'climb') node.z += (TANK.depth / 2 - radius - node.z) * ease(2.5, dt) * smooth(0.04, 0.3, along);
+      if (octopus.mode === 'climb') {
+        const { axis, sign } = octopus.climbing.wall;
+        node[axis] += (sign * (wallHalf(axis) - radius) - node[axis]) * ease(2.5, dt) * smooth(0.04, 0.3, along);
+      }
 
       // Keep the arm's length, then hold the joint to its top speed.
       scratch.along.subVectors(node, parent);
@@ -509,7 +511,7 @@ class OctopusArm {
       }
       if (this.gripped[index]) {
         scratch.held.copy(this.gripAt[index]);
-        if (this.gripSolid[index]?.thing) scratch.held.add(this.gripSolid[index].center);
+        if (this.gripSolid[index]) outOfSolid(this.gripSolid[index], scratch.held).add(this.gripSolid[index].center);
         if (node.distanceTo(scratch.held) > this.segment * 0.9) this.letGo(index);
         else if (contact.hard) this.gripNormal[index].copy(contact.normal);
       } else if (holding && contact.hard && index > 3 && this.gripWait[index] <= 0
@@ -518,7 +520,7 @@ class OctopusArm {
         this.gripped[index] = 1;
         this.gripSolid[index] = contact.solid;
         this.gripAt[index].copy(node);
-        if (contact.solid?.thing) this.gripAt[index].sub(contact.solid.center);
+        if (contact.solid) intoSolid(contact.solid, this.gripAt[index].sub(contact.solid.center));
         this.gripNormal[index].copy(contact.normal);
       }
       if (along > 0.16) octopus.pushOutOfBody(node, radius);

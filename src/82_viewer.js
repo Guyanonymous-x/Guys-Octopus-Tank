@@ -1,26 +1,18 @@
 // You and the tank: your pointer, what it is looking at, camera views, the help
 // card and keys, photo and video, saving the tank, and lighter drawing.
 
-// ---- it watches your pointer ----
+// ---- they watch your pointer ----
 const pointer = { spot: new THREE.Vector3(), at: -1e9 };
-const WATCHES_POINTER = new Set(['rest', 'watch', 'hide', 'blend']);
 canvas.addEventListener('pointermove', (event) => {
   if (event.buttons) return;
   aimRay(event);
-  if (ray.ray.intersectBox(tankBox, pointer.spot)) pointer.at = performance.now();
+  if (ray.ray.intersectBox(measureTank(), pointer.spot)) pointer.at = performance.now();
 });
 canvas.addEventListener('pointerleave', () => { pointer.at = -1e9; });
-const gazing = () => performance.now() - pointer.at < 2500 && !octopus.meal && WATCHES_POINTER.has(brain.current);
-function gaze() { if (gazing()) octopus.focus.copy(pointer.spot); }
-
-function lookingAt() {
-  if (gazing()) return 'your pointer';
-  const focus = octopus.focus;
-  if (focus.distanceTo(camera.position) < 2) return 'you';
-  const food = things.food.find((piece) => !piece.boxed && piece.position.distanceTo(focus) < 1.5);
-  if (food) return `the ${food.spec.name}`;
-  const rock = world.rocks.find((entry) => entry.center.distanceTo(focus) < Math.max(entry.radii.x, entry.radii.z) + 0.4);
-  return rock ? rock.name : null;
+function pointerFresh() { return performance.now() - pointer.at < 2500; }
+function gaze() {
+  if (!pointerFresh()) return;
+  for (const member of cast.members) if (member.watchesPointer()) member.watchPointer(pointer.spot);
 }
 
 // ---- camera views ----
@@ -34,7 +26,7 @@ let glideTo = null;
 function chooseView(name) {
   followBox.checked = name === 'close';
   if (name === 'close') {
-    const spot = octopus.position;
+    const spot = cast.selected.position;
     glideTo = { from: new THREE.Vector3(spot.x, spot.y + 5, spot.z + 12), to: spot.clone() };
   } else {
     const view = VIEWS[name];
@@ -155,53 +147,101 @@ const fixedRocks = () => world.rocks.filter((entry) => !entry.thing);
 function captureTank() {
   return {
     app: 'octopus-tank', version: 1,
-    species: speciesId, seed: individual, record: captureIndividual(octopus),
-    rocks: fixedRocks().map((rock) => [rock.center.x, rock.center.z]),
+    // The first three are what a tank with one octopus has always held.
+    species: speciesId, seed: individual, record: octopus ? captureIndividual(octopus) : null,
+    creatures: cast.members.map((member) => ({ kind: member.kind, record: member.capture(), at: member.position.toArray() })),
+    selected: cast.members.indexOf(cast.selected),
+    water: world.water().id,
+    // (A rock you have moved off its place also keeps its height and how it lies.)
+    rocks: fixedRocks().map((rock) => [rock.center.x, rock.center.z, ...(world.physics.pose(rock) ?? [])]),
     things: things.models.filter((model) => model.toy && !model.toy.isLid).map((model) => ({
       id: model.toy.id, stone: !!model.toy.stone, puzzle: !!model.toy.puzzle, color: model.toy.color ?? null,
       size: model.size, turnY: model.turnY, at: model.entry.center.toArray(),
       box: model.box ? { kind: model.box.food?.kind ?? null, open: !!model.box.open } : null,
+      lie: model.lie.toArray(), flood: model.flood,
+      lid: model.lidOff && world.rocks.includes(model.lidOff.entry) ? model.lidOff.entry.center.toArray() : null,
+      links: model.entry.links?.flatMap((link) => [...link.center.toArray(), ...link.turn.toArray()]) ?? null,
     })),
     food: things.food.filter((food) => !food.boxed && !food.held).map((food) => ({ kind: food.kind, alive: food.alive, at: food.position.toArray() })),
     spot: [things.feeding.position.x, things.feeding.position.z],
     daylight: daylightList.value,
+    algae: algae.capture(),
   };
+}
+
+// The animals a saved tank holds, each record checked; an older save has one octopus.
+function savedAnimals(data) {
+  const wanted = Array.isArray(data.creatures) && data.creatures.length ? data.creatures : [{ kind: 'octopus', record: data.record }];
+  const animals = [];
+  const wrong = [];
+  for (const saved of wanted) {
+    const def = CREATURE_KINDS.get(saved?.kind);
+    if (!def) { wrong.push(`This app has no animal called "${String(saved?.kind).slice(0, 40)}".`); continue; }
+    try { animals.push({ kind: saved.kind, record: def.records.clean(saved.record), at: saved.at }); } catch (error) { wrong.push(error.message); }
+  }
+  if (wrong.length) complain(wrong.join(' '));
+  return animals;
 }
 
 // Your own 3D models are not saved: the ones in the tank stay where they are.
 function restoreTank(data) {
-  if (data?.app !== 'octopus-tank' || !data.record || !Array.isArray(data.things)) {
+  if (data?.app !== 'octopus-tank' || !(data.record || data.creatures) || !Array.isArray(data.things)) {
     complain("That is not a saved Guy's Octopus Tank.");
     return false;
   }
-  brain.halt();
+  const animals = savedAnimals(data);
+  if (!animals.length) return false;
+  const before = cast.members.map((member) => ({ kind: member.kind, order: member.order, at: member.position.clone() }));
+  cast.clear(); // without keeping: the ones leaving are not written over the ones coming
   for (const food of [...things.food]) things.removeFood(food);
   for (const model of [...things.models]) if (model.toy) things.removeSolid(model.entry);
   for (const scrap of [...things.scraps]) things.removeScrap(scrap);
   const rocks = fixedRocks();
-  (data.rocks ?? []).forEach(([x, z], place) => { if (rocks[place]) world.moveRock(rocks[place], x, z); });
-  octopus.individual = null; // so the one leaving cannot be written over the one coming
-  spawn(data.species, data.seed, data.record);
-  speciesList.value = data.species;
+  (data.rocks ?? []).forEach(([x, z, ...pose], place) => {
+    const rock = rocks[place];
+    if (!rock) return;
+    if (pose.length === 7) world.physics.placeRock(rock, pose);
+    else { world.physics.fixRock(rock); world.moveRock(rock, x, z); }
+  });
+  world.setWater(data.water ?? 'mild');
+  animals.forEach(({ kind, record, at }, place) => {
+    const old = before[place];
+    const spot = Array.isArray(at) && at.every(Number.isFinite) ? new THREE.Vector3().fromArray(at) : old?.at ?? null;
+    const creature = cast.add(kind, record, { at: before.length === 1 && animals.length === 1 ? old.at : spot });
+    if (old && old.kind === kind && old.order !== 'roam') creature.command(old.order);
+  });
+  cast.select(cast.members[data.selected] ?? cast.members[0]);
   for (const saved of data.things) {
     let model = null;
-    if (saved.stone) model = things.place({ ...STONE, size: saved.size, color: saved.color }, 'a stone');
-    else if (saved.puzzle) model = things.addPuzzle(saved.id, true);
-    else model = things.addToy(saved.id);
+    // A saved tank comes back whole, however many it holds.
+    if (saved.stone) model = things.place({ ...STONE, size: saved.size, color: saved.color }, 'a stone', true);
+    else if (saved.puzzle) model = things.addPuzzle(saved.id, true, true);
+    else model = things.addToy(saved.id, true);
     if (!model) continue;
     model.resize(saved.size);
     model.entry.center.fromArray(saved.at);
     model.home.copy(model.entry.center);
     model.turnY = saved.turnY;
+    if (saved.lie?.every(Number.isFinite)) model.lie.fromArray(saved.lie);
+    if (saved.flood > 0) { // it had taken in water: still full
+      model.flood = Math.min(1, saved.flood);
+      if (model.flood >= 0.6) model.buoyancy = 'sink';
+    }
     if (saved.box?.open && model.box) {
       if (model.box.food) things.removeFood(model.box.food);
       model.box.open = true;
       poseBox(model, 1);
     } else if (saved.box?.kind && model.box?.food?.kind !== saved.box.kind) things.shutIn(model, saved.box.kind, true);
     model.draw();
+    world.physics.keep(model.entry, saved.links);
+    if (saved.lid?.every(Number.isFinite) && model.toy.lid && !model.lidOff) {
+      const lid = things.takeLid(model, new THREE.Vector3().fromArray(saved.lid));
+      world.physics.keep(lid.entry);
+    }
   }
   for (const saved of data.food ?? []) things.addFood(saved.kind, saved.alive, new THREE.Vector3().fromArray(saved.at));
   if (data.spot) things.feeding.moveTo(...data.spot);
+  algae.restore(data.algae);
   daylightList.value = data.daylight ?? 'auto';
   things.daylight.choose(daylightList.value);
   showOrder();
@@ -256,15 +296,19 @@ detailList.addEventListener('change', () => {
 });
 
 // ---- keyboard keys ----
-const pushButton = (selector) => document.querySelector(selector).click();
+const pushButton = (selector) => document.querySelector(selector)?.click(); // not every animal has every order
 const flip = (box) => { box.checked = !box.checked; };
 const KEYS = {
   h: toggleHelp, '?': toggleHelp, escape: () => { helpCard.hidden = true; },
+  // The rock or thing under the pointer: turn, tip and roll it, and take its lid off.
+  arrowleft: () => turnAimed('turn', 1), arrowright: () => turnAimed('turn', -1),
+  arrowup: () => turnAimed('tip', -1), arrowdown: () => turnAimed('tip', 1),
+  '[': () => turnAimed('roll', -1), ']': () => turnAimed('roll', 1), o: () => lidAimed(),
   ' ': () => flip(pauseBox), s: () => flip(slowBox), f: () => flip(followBox),
   1: () => pushButton('[data-food="crab"]'), 2: () => pushButton('[data-food="shrimp"]'),
   3: () => pushButton('[data-food="fish"]'), 4: () => pushButton('[data-food="clam"]'),
   r: () => pushButton('[data-order="roam"]'), z: () => pushButton('[data-order="sleep"]'), d: () => pushButton('[data-order="hide"]'),
-  t: () => brain.tapped(new THREE.Vector3(0, 5, TANK.depth / 2)),
+  t: () => cast.tapped(new THREE.Vector3(0, 5, TANK.depth / 2)),
   m: () => pushButton('#mute'), c: nextView, p: togglePanel, l: toggleFullScreen, k: takePhoto, v: toggleRecording,
 };
 window.addEventListener('keydown', (event) => {

@@ -104,7 +104,4 @@ registerProfile({
     rest: 2, watch: 1.2, explore: 4, swim: 1, play: 1.5, squeeze: 0.35, climb: 0.35,
     carry: 0.6, den: 0.7, puzzle: 1.6, await: 2, sleep: 0.35, hide: 0.25, blend: 0.45,
   },
-
-  // How much one individual can differ from another.
-  variation: { size: 0.12, armLength: 0.06, hue: 0.025, lightness: 0.08, temperament: 0.25 },
 });

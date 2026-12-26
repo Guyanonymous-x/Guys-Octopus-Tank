@@ -3,6 +3,7 @@ const SHARED = {
   time: { value: 0 },
   lightDirection: { value: new THREE.Vector3(0.32, 0.86, 0.4).normalize() },
   waterColor: { value: new THREE.Color('#1d6c86') },
+  waterHaze: { value: 0 },                         // above 0, the water greys less with distance (a bigger tank)
   shadows: { value: Array.from({ length: 48 }, () => new THREE.Vector4(0, -100, 0, 0)) },
   ambient: { value: new THREE.Color(1, 1, 1) },   // the light by time of day
   ripple: { value: 1 },                           // how strong the moving water light is
@@ -12,6 +13,7 @@ const GLSL_COMMON = `
   uniform float time;
   uniform vec3 lightDirection;
   uniform vec3 waterColor;
+  uniform float waterHaze;
   uniform vec3 ambient;
 
   float toonBand(float lambert) {
@@ -19,7 +21,7 @@ const GLSL_COMMON = `
     return mix(band, 1.05, smoothstep(0.52, 0.56, lambert));
   }
   vec3 waterTint(vec3 colour, vec3 point) {
-    float distant = smoothstep(24.0, 75.0, length(point - cameraPosition));
+    float distant = smoothstep(24.0, 75.0, length(point - cameraPosition) / (1.0 + waterHaze));
     return mix(colour, waterColor, distant * 0.6) * ambient;
   }
   float hash3(vec3 point) {
@@ -122,7 +124,7 @@ function makeSkinMaterial(look, options = {}) {
     uniforms: {
       time: SHARED.time,
       lightDirection: SHARED.lightDirection,
-      waterColor: SHARED.waterColor,
+      waterColor: SHARED.waterColor, waterHaze: SHARED.waterHaze,
       ambient: SHARED.ambient,
       cloud: { value: 0 },
       skinColor: { value: new THREE.Color(look.skin) },
@@ -227,7 +229,7 @@ function makeFlatMaterial(color, options = {}) {
     uniforms: {
       time: SHARED.time,
       lightDirection: SHARED.lightDirection,
-      waterColor: SHARED.waterColor,
+      waterColor: SHARED.waterColor, waterHaze: SHARED.waterHaze,
       ambient: SHARED.ambient,
       ripple: SHARED.ripple,
       alpha: { value: alpha },
@@ -248,7 +250,7 @@ function makeOutlineMaterial(color, width) {
     side: THREE.BackSide,
     uniforms: {
       time: SHARED.time,
-      waterColor: SHARED.waterColor,
+      waterColor: SHARED.waterColor, waterHaze: SHARED.waterHaze,
       lightDirection: SHARED.lightDirection,
       ambient: SHARED.ambient,
       color: { value: new THREE.Color(color) },
