@@ -81,8 +81,10 @@
   const tell = (words) => { message.textContent = words; };
   const changed = () => {
     const entry = saved();
-    const { record } = current();
-    return entry && JSON.stringify([entry.name, entry.traits]) !== JSON.stringify([record.name, record.traits]);
+    const { def, record } = current();
+    // Both made safe first: one saved before a trait was added is not a changed one.
+    const plain = (one) => JSON.stringify([one.name, def.records.clean(one).traits]);
+    return entry && plain(entry) !== plain(record);
   };
 
   // ---- saving and opening ----

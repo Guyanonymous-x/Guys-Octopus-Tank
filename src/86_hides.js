@@ -1,8 +1,14 @@
-// Hides for the animals, dropped in like toys: drag to move, Shift and the wheel
-// (while holding) to turn, right-click or "Take out" to remove. Shapes are in
-// the model's own units; the longest side is scaled to `size`. `room` is how far
-// it is from the middle of the inside to the floor or roof. Who moves in, and how,
-// is in 88_shelter.js.
+// Hides for the animals, dropped in like toys: drag to move, the wheel (while
+// holding) or the buttons to make bigger or smaller, Shift and the wheel to turn,
+// right-click or "Take out" to remove. Shapes are in the model's own units; the
+// longest side is scaled to `size`. `room` is how far it is from the middle of the
+// inside to the floor or roof. Who moves in, and how, is in 88_shelter.js.
+//
+// `den` marks the ones an octopus can live in. `size` there is the size a full
+// grown common octopus (scale 1) needs to lie inside with its arms drawn in
+// (measured with tests/hide_fit.py); `at` is where the middle of it lies and `drop`
+// how far under that the floor is; `half`, `back` and `roof` are the inside's half
+// width, how far it goes on behind that spot, and its height.
 
 // A lumpy, rounded block of rock. Its dark edge is drawn with smoothed normals,
 // so that it stays whole.
@@ -61,9 +67,10 @@ const HIDES = [
   { id: 'hide-cave', name: 'rock cave', size: 4.8, hollow: 'side', room: 0.85,
     note: 'Real: octopuses make their dens among rocks.',
     build: buildBlocks(CAVE, 1), shell: blockShell(CAVE),
-    mouth: [way([0, 0.7, 2.0], [0, 0.7, -0.6], 0.9)] },
+    mouth: [way([0, 0.7, 2.0], [0, 0.7, -0.6], 0.9)],
+    den: { size: 7.8, at: [0, 0.7, 0.45], drop: 0.7, half: 1.15, back: 1.4, roof: 1.57 } },
   { id: 'hide-arch', name: 'rock arch', size: 4.2, hollow: 'side', room: 0.85,
-    note: `${GUESS}a roof to sit under, open at both sides.`,
+    note: `${GUESS}a roof to sit under, open at both sides. An octopus wants a den with a back to it.`,
     build: buildBlocks(ARCH, 5), shell: blockShell(ARCH),
     mouth: [way([0, 0.8, 1.2], [0, 0.8, 0], 0.8), way([0, 0.8, -1.2], [0, 0.8, 0], 0.8)] },
   { id: 'hide-crevice', name: 'crevice stones', size: 4.2, hollow: 'side', room: 0.3,
@@ -77,7 +84,8 @@ const HIDES = [
       toyPart(kit, new THREE.TorusGeometry(0.5, 0.06, 8, 32), '#8f4a2c', { at: [0, 0, 0.74] });
     },
     shell: [turned(POT_LINE, 0.09, { axis: 'z' })],
-    mouth: [way([0, 0, 1.0], [0, 0, -0.3], 0.4)] },
+    mouth: [way([0, 0, 1.0], [0, 0, -0.3], 0.4)],
+    den: { size: 5, at: [0, 0, 0.05], drop: 0.7, half: 0.72, back: 0.75, roof: 1.42 } },
   { id: 'hide-tube', name: 'hiding tube', size: 3.0, hollow: 'side', room: 0.42,
     note: 'Real: in tanks a crayfish wants a cave or tube of its own, and a mantis shrimp will take a tube.',
     build(kit) {
@@ -98,9 +106,10 @@ const HIDES = [
       }
     },
     shell: [turned(WHORL, 0.09, { axis: 'x' })],
-    mouth: [way([1.35, 0, 0], [0.1, 0, 0], 0.65)] },
+    mouth: [way([1.35, 0, 0], [0.1, 0, 0], 0.65)],
+    den: { size: 6.6, at: [0.7, 0, 0], drop: 0.75, half: 0.78, back: 2, roof: 1.45 } },
   { id: 'hide-coconut', name: 'coconut with a doorway', size: 2.2, hollow: 'side', room: 0.55,
-    note: 'Real: veined octopuses (another species) carry coconut shells to shelter in.',
+    note: 'Real: veined octopuses (another species) carry coconut shells to shelter in. Shown bigger than a real one when an octopus is to fit in it.',
     build(kit) {
       const cap = (radius) => new THREE.SphereGeometry(radius, 24, 10, 0, TAU, 0, Math.PI / 2);
       const wall = (radius) => new THREE.CylinderGeometry(radius, radius, 0.42, 30, 1, true, 0.6, TAU - 1.2);
@@ -113,7 +122,8 @@ const HIDES = [
       const angle = 0.75 + index / 11 * (TAU - 1.5);
       return bead([Math.sin(angle) * 0.69, 0, Math.cos(angle) * 0.69], 0.2);
     })],
-    mouth: [way([0, 0, 1.0], [0, 0.05, -0.1], 0.38)] },
+    mouth: [way([0, 0, 1.0], [0, 0.05, -0.1], 0.38)],
+    den: { size: 4.8, at: [0, 0, 0.1], drop: 0.21, half: 0.66, back: 0.76, roof: 1.07 } },
   { id: 'hide-root', name: 'driftwood root', size: 5.0, hollow: 'side', room: 0.5,
     note: `${GUESS}cover to creep under.`,
     build(kit) { ROOT.forEach((part, place) => limb(kit, part.points, part.radius, place % 2 ? '#7a5a3a' : '#6e5034')); },
@@ -121,6 +131,49 @@ const HIDES = [
     mouth: [way([-0.4, 0.35, 1.6], [-0.4, 0.35, -0.2], 0.4)] },
 ];
 TOYS.push(...HIDES.map((hide) => Object.assign(hide, { float: 'sink', heavy: true, hide: true })));
+
+// ---- the size an octopus needs ----
+// How big this one is beside a full grown common octopus: the longest of its body
+// lying back, how stout it is, and how much room its arms take up drawn in.
+function denScale(body) {
+  const { body: trunk, arms } = body.profile;
+  const each = arms.eachScale?.length ? arms.eachScale.reduce((sum, share) => sum + share, 0) / arms.eachScale.length : 1;
+  const long = trunk.scale * (trunk.headRadius * 0.35 + trunk.mantleLength) / (0.82 * 0.35 + 2.45);
+  const stout = trunk.scale * trunk.mantleWidth / 0.98;
+  const coil = Math.cbrt((arms.baseRadius * trunk.scale / 0.42) ** 2 * arms.length * trunk.scale * each / 8.4);
+  return Math.max(long, (long + stout) / 2, coil);
+}
+const denSizeFor = (toy, body) => Math.min(MOST_HIDE, toy.den.size * denScale(body));
+// (A little under is still a fit: one notch of the wheel.)
+const hideFits = (thing, body) => !!thing.toy.den && thing.size >= denSizeFor(thing.toy, body) * 0.93;
+
+const octopusBodies = () => cast.ofKind('octopus').map((member) => member.body);
+// A size every octopus in the tank fits in, or null when it is not for an octopus
+// or there is none.
+function denSizeNow(toy) {
+  const bodies = octopusBodies();
+  return toy.den && bodies.length ? Math.max(...bodies.map((body) => denSizeFor(toy, body))) : null;
+}
+
+// Changes the size of a hide standing in the tank; it is set down again from just
+// above, so that it does not grow into the sand.
+function sizeHide(model, size) {
+  const before = tallOf(model.entry);
+  model.resize(size);
+  model.draw();
+  model.entry.center.y += Math.max(0, tallOf(model.entry) - before) + 0.1;
+  world.moveRock(model.entry, model.entry.center.x, model.entry.center.z);
+  if (model.dragged || model.carried) return;
+  world.physics.keep(model.entry);
+}
+
+// Drops one in, big enough for the octopuses in the tank if it is meant for them.
+function dropHide(id) {
+  const model = dropToy(id);
+  const size = model && denSizeNow(model.toy);
+  if (size > model?.size) sizeHide(model, size);
+  return model;
+}
 
 // ---- turning ----
 // Turned about the upright the way anything is turned by hand (28_physics.js),
@@ -146,11 +199,13 @@ holder.addEventListener('pointerdown', (event) => {
 }, { capture: true });
 holder.addEventListener('wheel', (event) => {
   const model = press?.plane && press.found.rock?.thing;
-  if (!event.shiftKey || !model?.toy?.hide) return;
+  if (event.altKey || !model?.toy?.hide) return;
   event.preventDefault();
-  event.stopPropagation();          // not a change of size
+  event.stopPropagation();
   press.dragging = true;
-  turnHide(model, Math.sign(event.deltaY || event.deltaX) * Math.PI / 24);
+  const turned = Math.sign(event.deltaY || event.deltaX);
+  if (event.shiftKey) turnHide(model, turned * Math.PI / 24);
+  else sizeHide(model, model.size * (turned < 0 ? 1.08 : 0.93));
 }, { capture: true, passive: false });
 
 // ---- the panel ----
@@ -159,13 +214,48 @@ holder.addEventListener('wheel', (event) => {
   list.setAttribute('aria-label', 'Hide');
   list.append(...HIDES.map((hide) => make('option', { value: hide.id, textContent: hide.name[0].toUpperCase() + hide.name.slice(1) })));
   const drop = make('button', { type: 'button', id: 'dropHide', textContent: 'Drop it in' });
-  drop.addEventListener('click', () => dropToy(list.value));
+  drop.addEventListener('click', () => { dropHide(list.value); tellSize(); });
   const turn = make('button', { type: 'button', id: 'turnHide', textContent: 'Turn it' });
   turn.title = 'Turns the hide you last dropped in or touched';
   turn.addEventListener('click', () => { if (things.models.includes(lastHide)) turnHide(lastHide, Math.PI / 8); });
   const row = make('div', { className: 'row' });
   row.style.marginTop = '6px';
   row.append(drop, turn);
-  document.getElementById('playToy').closest('.row').after(make('h2', { textContent: 'Hides' }), list, row,
-    make('div', { className: 'small', textContent: 'Drag to move. While holding one, Shift and the wheel turns it.' }));
+  // The size of the one last dropped in or touched.
+  const button = (id, textContent, title, size) => {
+    const made = make('button', { type: 'button', id, textContent, title });
+    made.addEventListener('click', () => {
+      if (!things.models.includes(lastHide)) return;
+      const wanted = size(lastHide);
+      if (wanted) sizeHide(lastHide, wanted);
+      tellSize();
+    });
+    return made;
+  };
+  const sizes = make('div', { className: 'row' });
+  sizes.style.marginTop = '6px';
+  sizes.append(button('hideSmaller', 'Smaller', 'Makes the hide you last dropped in or touched smaller', (hide) => hide.size * 0.93),
+    button('hideBigger', 'Bigger', 'Makes the hide you last dropped in or touched bigger', (hide) => hide.size * 1.08),
+    button('hideFit', 'Fit the octopus', 'Makes it just big enough for every octopus in the tank', (hide) => denSizeNow(hide.toy)));
+  const about = make('div', { className: 'small', id: 'hideSize' });
+  const tellSize = () => {
+    const hide = things.models.includes(lastHide) ? lastHide : null;
+    let words = '';
+    if (hide) {
+      const animals = cast.ofKind('octopus');
+      const names = (fit) => animals.filter((one) => hideFits(hide, one.body) === fit).map((one) => one.name).join(', ');
+      words = `${hide.toy.name[0].toUpperCase()}${hide.toy.name.slice(1)}: ${Math.round(hide.size * 10)} cm.`;
+      if (!hide.toy.den) words += ' For small animals, not for an octopus.';
+      else if (animals.length) {
+        if (names(true)) words += ` Room for ${names(true)}.`;
+        if (names(false)) words += ` Too small for ${names(false)}.`;
+      }
+    }
+    if (about.textContent !== words) about.textContent = words;
+    document.getElementById('hideFit').disabled = !hide?.toy.den || !denSizeNow(hide.toy);
+  };
+  setInterval(tellSize, 500);
+  document.getElementById('playToy').closest('.row').after(make('h2', { textContent: 'Hides' }), list, row, sizes, about,
+    make('div', { className: 'small', textContent: 'Drag to move. While holding one, the wheel makes it bigger or smaller, and Shift and the wheel turns it.' }));
+  tellSize();
 }

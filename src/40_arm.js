@@ -383,7 +383,7 @@ class OctopusArm {
         octopus.radial(this.angle, scratch.toward);
         const reach = this.length * (0.19 + 0.07 * hashNumber(this.seed + octopus.time));
         this.anchor.copy(octopus.position).addScaledVector(scratch.toward, reach);
-        this.anchor.y = world.surfaceHeight(this.anchor.x, this.anchor.z) + 0.1;
+        this.anchor.y = world.surfaceHeight(this.anchor.x, this.anchor.z, octopus.underRoof) + 0.1;
         world.collide(this.anchor, 0.12);
       }
       this.pushStretch = 0.66;
@@ -450,7 +450,7 @@ class OctopusArm {
       if (this.activity === 'grip' && index > this.gripIndex) want.lerp(this.tipAway, 0.3).normalize();
       // A relaxed arm drapes down onto whatever is below it.
       if (this.activity === 'rest' || this.activity === 'push' || this.activity === 'probe') {
-        const above = parent.y - world.surfaceHeight(parent.x, parent.z) - radius;
+        const above = parent.y - world.surfaceHeight(parent.x, parent.z, octopus.underRoof) - radius;
         if (above > 0.02) {
           want.y -= Math.min(above, 1.2) * 0.16 * flat;
           want.normalize();

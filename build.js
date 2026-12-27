@@ -94,7 +94,9 @@ const app = [
   ...shared('36_toys.js', '37_puzzles.js', '38_effects.js', '39_sand.js', '39a_algae.js', '40_arm.js', '50_body.js',
     '60_octopus.js', '62_skin.js', '65_meals.js', '70_brain.js', '72_habits.js', '73_errands.js', '74_moods.js', '75_individuals.js', '76_openables.js'),
   ...creatures,
-  ...shared('80_app.js', '82_viewer.js', '83_sound.js', '85_individuals_panel.js', '86_hides.js', '87_plants.js', '88_shelter.js', '88_grazers.js', '88_tank_size.js'),
+  ...shared('80_app.js', '82_viewer.js', '83_sound.js', '85_individuals_panel.js', '86_hides.js', '87_plants.js', '88_shelter.js', '88_grazers.js', '88_tank_size.js', '89_breeding_looks.js', '89_breeding.js', '90_food_individuals.js'),
+  ...shared('95_id_facts.js', '95_id_mode.js'),   // last: it names what all the others put in
+  ...shared('96_conditions.js'),                  // the water line and its card
 ].join('\n');
 
 const scripts = `<script type="importmap">${JSON.stringify({ imports })}</script>\n<script type="module">\n${app}\n</script>`;

@@ -26,8 +26,8 @@ let glideTo = null;
 function chooseView(name) {
   followBox.checked = name === 'close';
   if (name === 'close') {
-    const spot = cast.selected.position;
-    glideTo = { from: new THREE.Vector3(spot.x, spot.y + 5, spot.z + 12), to: spot.clone() };
+    const spot = (watched ?? cast.selected).position;
+    glideTo = { from: new THREE.Vector3(spot.x, spot.y + (watched ? 3 : 5), spot.z + (watched ? 7 : 12)), to: spot.clone() };
   } else {
     const view = VIEWS[name];
     glideTo = { from: new THREE.Vector3(...view.from), to: new THREE.Vector3(...view.to) };

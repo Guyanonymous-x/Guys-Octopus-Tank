@@ -9,19 +9,21 @@ glass, and you can make and save your own octopuses.
 
 It shares the tank with squid, cuttlefish, mantis shrimp, sea urchins, crayfish, snails, shrimp, small fish and live
 blackworms, in salt, brackish or fresh water. Rocks and things stack and settle with real physics, algae grows and gets
-grazed, hides and plants can be placed, and the tank comes in three sizes.
+grazed, hides and plants can be placed, and the tank comes in three sizes. The animals breed and raise young, and ID mode
+(key **I**) says what anything in the tank is. A line at the bottom shows the water's temperature and salt and
+what suits it.
 
 - Each panel has a **–** button that shrinks it and **+** that brings it back; **Hide all panels** (key **P**) clears the view.
 - Press **H**, or the **Help** button, for how to use it.
 - Videos recorded in the app have no sound.
 - How the octopus reacts to tapping on the glass, how the Giant Pacific and the mimic move, and what the small life in
   the tank does are guesses made while building it, not researched facts.
-- The same goes for much of how the newer animals behave and many of the figures (sizes, rates, what eats what): they
-  come from short web searches or are guesses. Do not treat them as facts.
+- The same goes for much of how the newer animals behave and many of the figures (sizes, rates, what eats what,
+  breeding numbers): they come from short web searches or are guesses. Do not treat them as facts.
 
 ## Keep a copy
-The whole app is one file. Download it from **Releases**, or take `releases/v2/Guy's Octopus Tank.html`, and open it in
-your browser. Version 1 stays in `releases/v1/`.
+The whole app is one file. Download it from **Releases**, or take `releases/v3/Guy's Octopus Tank.html`, and open it in
+your browser. Versions 1 and 2 stay in `releases/v1/` and `releases/v2/`.
 
 ## Build it
 ```

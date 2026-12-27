@@ -149,6 +149,12 @@ Object.assign(World.prototype, {
     if (crawler.on !== 'water') position.addScaledVector(heading, distance);
 
     let surface = this.nearestSurface(position, { glass });
+    // Staying put at the foot of a stone or a pane, as near to it as to the sand it
+    // has just come down onto: still on the sand (or it would never get off).
+    if (distance === 0 && crawler.on === 'sand' && surface.on !== 'sand') {
+      const gap = position.y - this.floorHeight(position.x, position.z);
+      if (gap - surface.gap < 0.01) surface = { gap, normal: new THREE.Vector3(0, 1, 0), on: 'sand', entry: null };
+    }
     if (surface.gap < lift + 0.45) {
       // What it walks into (or over the edge of) turns it that way.
       sceneryScratch.turn.setFromUnitVectors(normal, surface.normal);

@@ -303,7 +303,7 @@ class OctopusBody {
           pointA.y -= belly * down * 0.22 * octopus.weight;
           pointA.y += belly * down * octopus.pulse * 0.25;
           octopus.pushOutOfBody(pointA, 0.05);
-          const ground = world.surfaceHeight(pointA.x, pointA.z) + 0.05;
+          const ground = world.surfaceHeight(pointA.x, pointA.z, octopus.underRoof) + 0.05;
           if (pointA.y < ground && ground - pointA.y < 1.2) pointA.y = ground;
           const vertex = gap * perGap + row * (WEB_COLUMNS + 1) + column;
           pointA.toArray(array, vertex * 3);
@@ -325,7 +325,7 @@ class OctopusBody {
     this.mantle.scale.set(1 + breathe - 0.24 * squeeze, 1 - breathe * 0.4 + 0.1 * squeeze, 0.93 * (1 + breathe - 0.24 * squeeze));
 
     // Sits up and droops back at rest; points the way when jetting.
-    const axis = scratch.toward.set(0, 0.62, -0.78).lerp(scratch.want.set(0, 1, -0.05), octopus.swimBlend).normalize();
+    const axis = scratch.toward.set(0, lerp(0.62, 0.2, octopus.denned), -0.78).lerp(scratch.want.set(0, 1, -0.05), octopus.swimBlend).normalize();
     axis.x += Math.sin(time * 0.5) * 0.05 * (1 - octopus.swimBlend);
     this.mantle.quaternion.setFromUnitVectors(AXIS_UP, axis.normalize());
 

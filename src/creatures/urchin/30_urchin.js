@@ -8,6 +8,7 @@ const URCHIN_FLEE = 1.5 / 60;
 const URCHIN_HUNGRY_IN = 1800;         // seconds from full to starved (the app's figure)
 const URCHIN_FILM_WORTH = 1.2;         // how much a square unit of thick film fills it
 const URCHIN_STARVED = 0.8;            // above this it feeds although a hunter is near
+const URCHIN_PECKISH = 0.2;            // less hungry than this it sits by day, and by night walks about more than it grazes
 const URCHIN_UNTURNED = new THREE.Quaternion();
 const DEAD_EATEN = ['crab', 'shrimp', 'fish', 'clam'];
 // The planted weeds it eats as they stand (V2_RESEARCH.md 9, V2_FACTS_NEW.md 2).
@@ -123,6 +124,7 @@ class UrchinCreature extends Creature {
     this.grounds = UrchinGrounds.of(cast);
     this.grounds.show(true);
     this.scraped = 0;                                // film it has eaten, square units
+    this.leftAlone = [];                             // food it could not get to: { point, until }
     this.home = null;
     this.pit = null;
     this.loadHome(record.state?.home);
@@ -224,7 +226,7 @@ class UrchinCreature extends Creature {
     } else if (order === 'home') this.goHome(true);
     else if (order === 'walk') this.wander(true);
     else if (order === 'climb') this.climbGlass();
-    else if (order === 'graze') this.graze(true) || this.wander(false, 'Looking for algae', URCHIN_WHY.graze);
+    else if (order === 'graze') this.graze() || this.wander(false, 'Looking for algae', URCHIN_WHY.graze);
     else if (order === 'cover') {
       this.state = 'sit';
       this.say(this.bits.length ? 'Holding bits of shell and weed on itself' : 'Gathering bits to hold on itself', URCHIN_WHY.cover);
@@ -238,7 +240,8 @@ class UrchinCreature extends Creature {
     this.sitUntil = this.cast.clock + seconds * (1.5 - this.traits.activity);
   }
 
-  // Left to itself: feed when hungry, else by day sit in its hollow and by night wander.
+  // Left to itself: by night it grazes and wanders; by day it grazes when it wants
+  // food, and otherwise sits in its hollow.
   roam() {
     const clock = this.cast.clock;
     const part = this.part;
@@ -248,14 +251,17 @@ class UrchinCreature extends Creature {
     }
     if (this.state === 'walk' && clock < this.walkUntil) { this.walkWords(); return; }
     if (this.state === 'graze') {
-      if (this.stillThere(this.blob) && this.hunger > 0.04) return;
+      if (this.stillThere(this.blob)) return;
       this.blob = null;
-      if (this.hunger > 0.12 && this.graze(false, 1.8)) return;
-      this.rest(60);
+      // On to the next patch, with a rest now and then; a fed one in the dark walks on.
+      const fed = this.hunger < URCHIN_PECKISH;
+      if ((part !== 'day' || this.hunger > 0.05) && this.random() < (fed && part !== 'day' ? 0.3 : 0.85) && this.graze(2.5)) return;
+      if (fed && part === 'night') { this.wander(false, 'Out wandering in the dark', URCHIN_WHY.night); return; }
+      this.rest(part === 'day' ? 60 : 20);
     }
     const hungry = this.hunger > 0.45;
     if (this.state === 'sit' && clock < this.sitUntil && !(hungry && clock > this.sitUntil - 60)) { this.sitWords(); return; }
-    if (this.hunger > 0.3 && (part === 'night' || part === 'dusk' || hungry) && this.graze(false, hungry ? 12 : 6)) return;
+    if ((this.hunger > URCHIN_PECKISH ? part === 'day' || hungry || this.random() < 0.75 : part !== 'day' && this.random() < 0.25) && this.graze(hungry ? 12 : 6)) return;
     const roll = this.random();
     const lazy = this.purpose === '';                // it has just been sitting: more likely to move
     if (part === 'day') {
@@ -301,6 +307,24 @@ class UrchinCreature extends Creature {
     this.walkUntil = this.cast.clock + this.position.distanceTo(goal) / URCHIN_WALK * 1.6 + 60;
     this.best = Infinity;
     this.stuck = 0;
+    (this.progressAt ??= new THREE.Vector3()).copy(this.position);   // where it last got nearer
+  }
+
+  // Straight away from the nearest stone, to get out of the corner it is wedged in.
+  backAway() {
+    let nearest = null;
+    let gap = Infinity;
+    for (const rock of this.world.rocks) {
+      const far = flatGap(this.position, rock.center) - Math.max(rock.radii.x, rock.radii.z);
+      if (far < gap) { gap = far; nearest = rock; }
+    }
+    if (!nearest) { this.rest(20); return; }
+    const away = urchinScratch.three.subVectors(this.position, nearest.center).setY(0);
+    if (away.lengthSq() < 1e-4) away.set(0, 0, 1);
+    away.setLength(2.5).add(this.position);
+    this.blob = null;
+    this.setWalk(this.onSurface(away.x, away.z), '');
+    this.walkWords();
   }
 
   onSurface(x, z) {
@@ -365,8 +389,7 @@ class UrchinCreature extends Creature {
   }
 
   // ---- the algae film (39a_algae.js) and the weeds it eats as they stand ----
-  graze(always, range = 9) {
-    if (this.hunger <= 0.02 && !always) return false;
+  graze(range = 9) {
     if (this.state === 'graze' && this.stillThere(this.blob)) return true;
     if (this.state === 'walk' && this.purpose === 'graze' && this.cast.clock < this.walkUntil) { this.walkWords(); return true; }
     const found = this.findGreens(range);
@@ -379,9 +402,12 @@ class UrchinCreature extends Creature {
 
   // Something to scrape: a weed it eats near by, or else the thickest film.
   findGreens(range) {
-    const weed = plantToEat(this.position, URCHIN_EATS, range * 0.6);
+    this.leftAlone = this.leftAlone.filter((spot) => spot.until > this.cast.clock);
+    const given = (point) => this.leftAlone.some((spot) => spot.point.distanceTo(point) < this.lift + this.size * 1.6);
+    const near = plantToEat(this.position, URCHIN_EATS, range * 0.6);
+    const weed = near && !given(near.center) ? near : null;
     if (weed && (this.random() < 0.6 || flatGap(this.position, weed.center) < 1.5)) return { weed, point: weed.center };
-    const accept = (point, normal, on, entry) => (on !== 'glass' || point.y < 6)
+    const accept = (point, normal, on, entry) => (on !== 'glass' || point.y < 6) && !given(point)
       && !this.world.blockedBy(urchinScratch.three.copy(point).addScaledVector(normal, this.lift), this.lift * 0.5, entry);
     // What is close by comes first: it is a very slow walker.
     const look = (reach) => this.world.algae?.richest(this.position, { range: reach, least: 0.25, accept });
@@ -799,6 +825,7 @@ class UrchinCreature extends Creature {
     this.crawler.on = 'water';
     this.rode = null;
     this.blob = null;
+    this.leftAlone = [];                             // from somewhere new it may get there
     this.fallSpeed.copy(push);
     this.fallFrom = this.position.y;
     this.tumble = tumble;
@@ -869,8 +896,19 @@ class UrchinCreature extends Creature {
     this.frame.copy(urchinScratch.turn.setFromAxisAngle(right.axis, right.angle * roll)).multiply(right.start);
     this.crawler.lift = lerp(this.size * 0.82, this.lift, roll) + Math.sin(Math.PI * roll) * this.size * 0.55;
     this.crawler.heading.copy(right.side);
+    const before = urchinScratch.four.copy(this.crawler.normal);
     this.world.crawl(this.crawler, (roll - right.rolled) * this.size * 1.8, dt);
     right.rolled = roll;
+    // It can roll onto a sharp change of ground (the foot of a stone). It goes with the ground,
+    // as when walking: left behind, it took itself for still turned over and began again.
+    if (before.distanceToSquared(this.crawler.normal) > 1e-10) {
+      const turn = urchinScratch.turn.setFromUnitVectors(before, this.crawler.normal);
+      this.frame.premultiply(turn);
+      right.start.premultiply(turn);
+      right.axis.applyQuaternion(turn);
+      right.side.applyQuaternion(turn);
+      if (before.dot(this.crawler.normal) < 0.96) this.lag.multiply(turn.invert()); // shown swinging round, not snapping
+    }
     if (share > 0.4) this.say('Rolling itself back the right way up', URCHIN_WHY.right);
     if (share < 1) return;
     this.righting = null;
@@ -937,7 +975,7 @@ class UrchinCreature extends Creature {
 
   arrive(dt) {
     const distance = this.position.distanceTo(this.goal);
-    if (distance < this.best - 0.05) { this.best = distance; this.stuck = 0; } else this.stuck += dt;
+    if (distance < this.best - 0.05) { this.best = distance; this.stuck = 0; this.progressAt?.copy(this.position); } else this.stuck += dt;
     if (this.state === 'flee') return;
     const purpose = this.purpose;
     if (purpose === 'food') {
@@ -960,6 +998,13 @@ class UrchinCreature extends Creature {
       }
     }
     if (distance < 0.14 || this.stuck > 150 || this.cast.clock > this.walkUntil) {
+      // Food it could not get to is left for a quarter of an hour, or it would
+      // set out for the same patch again and again and starve beside it.
+      if (purpose === 'graze' && distance >= 0.14 && this.blob) {
+        this.leftAlone.push({ point: this.blob.point.clone(), until: this.cast.clock + 900 });
+        // Hardly moved while it got nowhere: it is wedged at the foot of a stone.
+        if (this.stuck > 60 && this.progressAt && this.position.distanceTo(this.progressAt) < 0.6) { this.backAway(); return; }
+      }
       this.rest(purpose === 'glass' || purpose === 'home' ? 90 : 20 + this.random() * 40);
     }
   }

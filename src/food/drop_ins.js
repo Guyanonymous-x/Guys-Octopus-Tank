@@ -309,7 +309,7 @@ function lead(one, at, there, dt) {
     state.creeping = Math.max(state.creeping, 2);
     state.turn = 0;
     state.grazing = there ? 1 : 0;
-    const way = new THREE.Vector3().subVectors(at, one.position).projectOnPlane(one.crawler.normal);
+    const way = alongSurface(new THREE.Vector3().subVectors(at, one.position), one.crawler.normal);   // (88_grazers.js)
     if (!there && way.lengthSq() > 1e-4) one.crawler.heading.lerp(way.normalize(), ease(2.5, dt)).normalize();
     return;
   }
@@ -371,6 +371,7 @@ function graze(one, foods, dt) {
   if (state.bite > 0) return;
   state.bite = food.spec.every;
   takeBite(one, food, at);
+  one.ate?.(food.spec.name, 0.06);
   if (++state.mouthfuls >= MOUTHFULS) {
     Object.assign(state, { mouthfuls: 0, full: 45 + Math.random() * 60, food: null });
     one.seeking = false;

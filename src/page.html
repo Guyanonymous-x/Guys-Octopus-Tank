@@ -119,14 +119,15 @@
     <option value="dawn">Stay dawn</option>
   </select>
   <h2>Most in the tank at once</h2>
-  <div class="limits" title="Choose any number. Full of toys, stones or plants: no more go in. Full of your models or food: the oldest one makes room.">
+  <div class="limits" title="Choose any number. Full of toys, stones or plants: no more go in. Full of your models or food: the oldest one makes room. At the births number: no more young are born.">
     <label>Toys and puzzles <input type="number" id="limitToys" min="1" step="1"></label>
     <label>Stones <input type="number" id="limitStones" min="1" step="1"></label>
     <label>Plants <input type="number" id="limitPlants" min="1" step="1"></label>
     <label>Your own models <input type="number" id="limitModels" min="1" step="1"></label>
     <label>Food creatures <input type="number" id="limitFood" min="1" step="1"></label>
+    <label>Food births stop at <input type="number" id="limitBorn" min="1" step="1"></label>
   </div>
-  <label><input type="checkbox" id="noLimit"> Powerful computer: no toy, stone or plant limit</label>
+  <label><input type="checkbox" id="noLimit"> Powerful computer: no toy, stone, plant or birth limit</label>
   <h2>View</h2>
   <label><input type="checkbox" id="follow"> <span id="followWords">Follow the octopus</span></label>
   <label><input type="checkbox" id="slow"> Slow motion</label>
@@ -170,7 +171,7 @@
 <div id="help" class="panel" hidden>
   <h1>How to use the tank</h1>
   <h2>Mouse</h2>
-  <p>Drag the water to turn the tank; scroll to zoom. Click the sand or a thing to call the octopus. Click the water to tap on the glass. Drag food, rocks and models to move them; scroll while holding a model to resize it. Let go over another thing to stack it: rocks and objects fall, tip and settle as real ones do in water. While holding a thing, Shift+scroll turns it and Alt+scroll tips it. Drag a loose lid onto its jar or bottle to put it back. Right-click takes something out. Hold the pointer still over a resting octopus and it watches it. With more than one animal in the tank, click one, or its name in the panel, to choose which your orders go to.</p>
+  <p>Drag the water to turn the tank; scroll to zoom. Click the sand or a thing to call the octopus. Click the water to tap on the glass. Drag food, rocks and models to move them; scroll while holding a model to resize it. Let go over another thing to stack it: rocks and objects fall, tip and settle as real ones do in water. While holding a thing, Shift+scroll turns it and Alt+scroll tips it. Drag a loose lid onto its jar or bottle to put it back. Right-click takes something out. Hold the pointer still over a resting octopus and it watches it. With more than one animal in the tank, click one, or its name in the panel, to choose which your orders go to. The crabs, shrimp, snails and other small animals are in the same list, folded up by kind: open a kind and click a name to see its stats, rename it, watch it or keep it.</p>
   <p>The <b>–</b> button on a panel shrinks it and <b>+</b> brings it back. <b>Hide all panels</b> clears the view.</p>
   <h2>Keys</h2>
   <dl>
@@ -180,6 +181,7 @@
     <dt>← → · ↑ ↓ · [ ]</dt><dd>Turn, tip or roll the rock or thing under the pointer</dd>
     <dt>O</dt><dd>Take the lid off the jar, pot or bottle under the pointer, or put it back</dd>
     <dt>Space · S · F</dt><dd>Pause · Slow motion · Follow the octopus</dd>
+    <dt>W</dt><dd>Watch the small animal under the pointer: its name and stats show in the panel</dd>
     <dt>C</dt><dd>Next camera view</dd>
     <dt>P · L</dt><dd>Hide or show all panels · Full screen</dd>
     <dt>M · K · V</dt><dd>Sound on or off · Take a photo · Start or stop a video (videos have no sound)</dd>

@@ -16,7 +16,7 @@ function reachDen(brain, gait = 'crawl') {
   const octopus = brain.octopus;
   const den = denSpot(brain.world, brain.octopus);
   const home = octopus.denAt?.door ? octopus.denAt : null;       // inside a hide
-  if (flatGap(den, octopus.position) < (home ? 1.1 : 1.5) && octopus.mode !== 'land' && octopus.mode !== 'swim') {
+  if (flatGap(den, octopus.position) < (home ? 1.1 : 1.5) && (!home || inDen(home, octopus.position)) && octopus.mode !== 'land' && octopus.mode !== 'swim') {
     octopus.settle();
     return true;
   }
@@ -28,9 +28,29 @@ function reachDen(brain, gait = 'crawl') {
 function denApproach(world, home, from) {
   const aside = Math.abs((from.x - home.door.x) * home.out.z - (from.z - home.door.z) * home.out.x);
   const ahead = (from.x - home.door.x) * home.out.x + (from.z - home.door.z) * home.out.z;
-  const lined = (aside < 1.1 && ahead > -2.5) || flatGap(home.porch, from) < 1.1;
+  const low = from.y < home.roof;       // not still up on its roof
+  const lined = inDen(home, from) || (low && ((aside < 1.1 && ahead > 0) || flatGap(home.porch, from) < 1.1));
   const spot = lined ? { x: home.x - home.out.x * 0.7, z: home.z - home.out.z * 0.7 } : home.porch;
   return new THREE.Vector3(spot.x, world.floorHeight(spot.x, spot.z), spot.z);
+}
+
+// Lying in a hide it looks out of the door, with its body to the back. True when
+// it is to go in (again): the hide has been moved from where it lay down in it
+// (`plan.lay`), or it did not get in the first time.
+function lieInHide(brain) {
+  const { octopus, plan } = brain;
+  const home = octopus.denAt?.door ? octopus.denAt : null;
+  if (!home) return false;
+  plan.lay ??= { x: home.x, z: home.z };
+  if (flatGap(plan.lay, home) > 0.8) { plan.lay = null; return true; }
+  if (octopus.within) {
+    octopus.faceOn = true;
+    octopus.focus.set(home.door.x + home.out.x * 9, octopus.position.y + 0.8, home.door.z + home.out.z * 9);
+  } else if (plan.clock > 6 && (plan.tries ?? 0) < 3) {
+    plan.tries = (plan.tries ?? 0) + 1;
+    return true;
+  }
+  return false;
 }
 
 // Arms drawn in close. One that has finished a twitch is drawn in again.
@@ -117,7 +137,7 @@ Object.assign(BEHAVIOURS, {
       plan.clock += dt;
       if (plan.stage === 'go') {
         brain.say('Going into its den to hide', WHY.camo);
-        if (reachDen(brain, plan.scared ? 'escape' : 'crawl') || plan.clock > 25) { plan.stage = 'in'; plan.clock = 0; }
+        if (reachDen(brain, plan.scared ? 'escape' : 'crawl') || plan.clock > (octopus.denAt?.door ? 45 : 25)) { plan.stage = 'in'; plan.clock = 0; }
         return false;
       }
       octopus.settle();
@@ -125,6 +145,7 @@ Object.assign(BEHAVIOURS, {
       octopus.crouch = 1;
       octopus.faceOn = true;
       octopus.focus.copy(brain.viewer);
+      if (lieInHide(brain)) { plan.stage = 'go'; plan.clock = 0; return false; }
       brain.mood = 'camouflage';
       const long = plan.scared ? 13 : 9;
       const peeking = brain.order !== 'hide' && plan.clock > long - 3;
@@ -177,7 +198,7 @@ Object.assign(BEHAVIOURS, {
       plan.clock += dt;
       if (plan.stage === 'go') {
         brain.say('Going to its den to sleep');
-        if (reachDen(brain) || plan.clock > 30) { plan.stage = 'in'; plan.clock = 0; }
+        if (reachDen(brain) || plan.clock > (octopus.denAt?.door ? 45 : 30)) { plan.stage = 'in'; plan.clock = 0; }
         return false;
       }
       plan.slept += dt;
@@ -185,11 +206,12 @@ Object.assign(BEHAVIOURS, {
       tuckArms(octopus, 'sleep');
       octopus.crouch = 1;
       octopus.excitement = 0;
+      if (lieInHide(brain)) { plan.stage = 'go'; plan.clock = 0; return false; }
       if (plan.clock > (plan.busy ? times.activeSeconds : times.quietSeconds)) { plan.busy = !plan.busy; plan.clock = 0; }
       if (plan.busy) {
         brain.mood = 'dreaming';
         octopus.shutting = 0.75 + 0.25 * Math.sin(plan.clock * 9); // its eyes flicker
-        octopus.focus.set(octopus.position.x + Math.sin(plan.clock * 7) * 8, 5 + Math.sin(plan.clock * 11) * 3, 20);
+        if (!octopus.within) octopus.focus.set(octopus.position.x + Math.sin(plan.clock * 7) * 8, 5 + Math.sin(plan.clock * 11) * 3, 20);
         plan.twitch -= dt;
         if (plan.twitch <= 0) {
           plan.twitch = 0.6 + Math.random() * 0.8;

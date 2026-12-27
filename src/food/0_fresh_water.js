@@ -10,10 +10,15 @@ WATERS.warm_fresh = { id: 'warm_fresh', name: 'warm fresh water', temperature: 2
 // Salt (parts per thousand) for foods whose own file says nothing about water.
 const SALT_OF = { clam: [18, 38], crab: [6, 40], starfish: [8, 37], fish: [18, 38], snail: [18, 38], shrimp: [0, 40] };
 
+// What this food's animal can stand, or null for any water.
+World.prototype.foodRange = function (kind) {
+  return FOOD_KINDS[kind]?.water ?? (SALT_OF[kind] ? { salinity: SALT_OF[kind] } : null);
+};
+
 // Can this food's animal live in the water now? Foods that are not animals can.
 World.prototype.suitsFood = function (kind) {
   const water = this.water();
-  const range = FOOD_KINDS[kind]?.water ?? (SALT_OF[kind] ? { salinity: SALT_OF[kind] } : null);
+  const range = this.foodRange(kind);
   if (!range) return true;
   const within = (value, limits) => !limits || (value >= limits[0] && value <= limits[1]);
   return within(water.salinity, range.salinity) && within(water.temperature, range.temperature);

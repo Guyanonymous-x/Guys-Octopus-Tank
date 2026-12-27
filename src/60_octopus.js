@@ -10,6 +10,14 @@ const GLASS_WALLS = {
 };
 const wallHalf = (axis) => (axis === 'x' ? TANK.width : TANK.depth) / 2;
 
+// Is this spot inside a den in a hide (or up to `before` in front of its door)?
+// `half` is half its width, `depth` how far in from the door, `roof` how high.
+function inDen(home, spot, before = 0, over = 0) {
+  const ahead = (spot.x - home.door.x) * home.out.x + (spot.z - home.door.z) * home.out.z;
+  const aside = Math.abs((spot.x - home.door.x) * home.out.z - (spot.z - home.door.z) * home.out.x);
+  return ahead < before && ahead > -home.depth && aside < home.half && spot.y < home.roof + over;
+}
+
 class Octopus {
   constructor(scene, world, profile, start = new THREE.Vector3(0, 2, 2)) {
     this.world = world;
@@ -67,6 +75,9 @@ class Octopus {
     this.opened = 0;
     this.crouch = 0;               // 1 = pulled down low (hiding, sleeping)
     this.crouched = 0;
+    this.within = false;           // inside the hide it dens in
+    this.underRoof = null;
+    this.denned = 0;               // 1 = lying in there, its body laid back
     this.faceOn = false;           // turn right round to what it is looking at
     this.grasped = null;           // the thing its arms are holding: { entry, arms }
     this.mood = 'calm';            // what its skin shows (62_skin.js)
@@ -443,11 +454,42 @@ class Octopus {
 
   // ---- travelling ----
 
+  // Where it is by the hide it dens in (`denAt`, creatures/octopus/30_den.js):
+  // `within` once it has gone in by the mouth and until it is out again, and
+  // `underRoof` the hide whose roof is not ground to it, from the doorstep on.
+  feelDen() {
+    const home = this.denAt?.door ? this.denAt : null;
+    this.underRoof = null;
+    if (!home) { this.within = false; return; }
+    const homing = flatGap(this.goal, home) < 1.6;
+    // (Once in, a push up against the roof does not put it out on top.)
+    const inside = inDen(home, this.position, 0, this.within ? 1.5 : 0);
+    this.within = inside && (this.within || homing);
+    if (this.within || (homing && inDen(home, this.position, 3))) this.underRoof = this.denHide?.entry ?? null;
+  }
+
+  // Going in or out it keeps to the middle of the doorway, clear of the walls.
+  keepToDoor(dt) {
+    if (!this.underRoof) return;
+    const { door, out } = this.denAt;
+    const aside = (this.position.x - door.x) * out.z - (this.position.z - door.z) * out.x;
+    const drift = this.velocity.x * out.z - this.velocity.z * out.x;
+    const push = -clamp(aside, -1, 1) * 5 * dt - drift * ease(3, dt);
+    this.velocity.x += out.z * push;
+    this.velocity.z -= out.x * push;
+  }
+
+  // Inside its den and bound for somewhere else, it goes out by the door first.
+  leavingBy(goal) {
+    return this.within && !inDen(this.denAt, goal) && flatGap(goal, this.denAt) > 1.6 ? this.denAt.porch : null;
+  }
+
   // The ground it rides on: what is under it, or just ahead if that is higher.
   groundBelow() {
-    // By the hide it dens in, it goes along the floor inside, not over the roof.
-    const skip = this.denAt?.door && flatGap(this.position, this.denAt) < 3 ? this.denHide?.entry : undefined;
+    // In the hide it dens in, or on its way in, it goes along the floor inside, not over the roof.
+    const skip = this.underRoof ?? undefined;
     return Math.max(
+      this.within ? this.denAt.floor : -Infinity,
       this.world.surfaceHeight(this.position.x, this.position.z, skip),
       this.world.surfaceHeight(this.position.x + this.travel.x * 1.6, this.position.z + this.travel.z * 1.6, skip));
   }
@@ -455,8 +497,11 @@ class Octopus {
   moveBody(dt) {
     const motion = this.profile.motion;
     const velocity = this.velocity;
+    this.feelDen();
     const ground = this.groundBelow();
     const toGoal = new THREE.Vector3().subVectors(this.goal, this.position);
+    const porch = ['crawl', 'swim', 'hover', 'pounce'].includes(this.mode) ? this.leavingBy(this.goal) : null;
+    if (porch) toGoal.set(porch.x - this.position.x, 0, porch.z - this.position.z);
     let pulse = 0;
 
     if (this.mode === 'crawl') {
@@ -474,14 +519,15 @@ class Octopus {
         }
       }
       velocity.addScaledVector(wanted, 1.3 * motion.crawlSpeed * gait * dt);
-      if (distance < 0.9) { this.mode = 'settle'; this.arrived = true; }
+      this.keepToDoor(dt);
+      if (distance < 0.9 && !porch) { this.mode = 'settle'; this.arrived = true; }
     }
 
     if (this.mode === 'pounce') {
       if (this.prey?.present) this.goal.copy(this.prey.position);
       this.pounceClock += dt;
       const quick = this.speedFor('strike') / 3.6;
-      const over = new THREE.Vector3(this.goal.x, this.goal.y + 0.8, this.goal.z).sub(this.position);
+      const over = porch ? toGoal.clone() : new THREE.Vector3(this.goal.x, this.goal.y + 0.8, this.goal.z).sub(this.position);
       velocity.addScaledVector(over, 15 * quick * quick * dt);
       velocity.multiplyScalar(Math.exp(-5 * quick * dt));
       this.travel.copy(over).setY(0).normalize();
@@ -493,7 +539,7 @@ class Octopus {
     } else if (this.mode === 'swim') {
       const flat = Math.hypot(toGoal.x, toGoal.z);
       // Climb while far off, come down as it gets close.
-      toGoal.y = (flat > 5 ? this.cruise : this.goal.y + 2) - this.position.y;
+      toGoal.y = porch ? 0 : (flat > 5 ? this.cruise : this.goal.y + 2) - this.position.y;
       toGoal.y *= 2.4; // rise first, then travel
       const aim = toGoal.normalize();
       this.jetClock += dt;
@@ -506,7 +552,7 @@ class Octopus {
       velocity.y -= 0.35 * dt;
       if (velocity.lengthSq() > 0.3) this.travel.copy(velocity).normalize();
       this.trail.copy(this.travel).negate();
-      if (flat < 2.6 || this.jetClock > 20) {
+      if ((flat < 2.6 && !porch) || this.jetClock > 20) {
         this.mode = 'land';
         this.armsDo('spread');
         this.landClock = 0;
@@ -560,7 +606,12 @@ class Octopus {
       velocity.z *= Math.exp(-(this.mode === 'land' ? 1.1 : 2.1) * dt);
       const low = this.mode === 'crawl' && this.gait === 'stalk' ? 0.7 : 1; // hugs the sand
       // inside the hide it dens in, it keeps low under the roof
-      const ducked = this.denAt?.door && flatGap(this.position, this.denAt) < 1.5 ? Math.max(this.crouched, 0.8) : this.crouched;
+      const ducked = this.within ? Math.max(this.crouched, 0.8) : this.crouched;
+      // and lying up there it draws back to the middle of it
+      if (this.within && this.crouch > 0.3 && this.mode === 'settle') {
+        velocity.x += clamp(this.denAt.x - this.position.x, -0.7, 0.7) * 2.4 * dt;
+        velocity.z += clamp(this.denAt.z - this.position.z, -0.7, 0.7) * 2.4 * dt;
+      }
       let rest = ground + motion.rideHeight * this.profile.body.scale * low * (1 - 0.45 * ducked) + this.raised;
       if (this.mode === 'settle') rest += Math.sin(this.time * 0.7) * 0.06 - 0.12;
       if (this.mode === 'land') {
@@ -600,7 +651,7 @@ class Octopus {
       if (this.position.z > front) this.position.z += (front - this.position.z) * ease(2.5, dt);
       this.position.z = clamp(this.position.z, -front, TANK.depth / 2 - 0.5);
     }
-    const floor = this.world.floorHeight(this.position.x, this.position.z) + 0.7;
+    const floor = this.world.floorHeight(this.position.x, this.position.z) + 0.7 * (this.within ? Math.min(1, this.profile.body.scale) : 1);
     this.position.y = clamp(this.position.y, floor, TANK.height - 2);
   }
 
@@ -791,6 +842,7 @@ class Octopus {
     this.raised += (Math.max(this.raise, atMouth ? DRILL_RAISE : 0) - this.raised) * ease(2.5, dt);
     this.opened += (Math.max(this.openFront, atMouth ? 1 : 0) - this.opened) * ease(3, dt);
     this.crouched += (this.crouch - this.crouched) * ease(1.8, dt);
+    this.denned += ((this.within ? 1 : 0) - this.denned) * ease(1.8, dt);
     this.hunger = Math.min(1, this.hunger + dt / 300);
     this.body.animate(this, dt);
     this.updateSkin(dt);

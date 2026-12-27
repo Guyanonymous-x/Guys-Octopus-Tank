@@ -112,6 +112,8 @@ function scavenge(food, state, dt, smell) {
   if (target.position.distanceTo(food.position) > food.radius + target.radius * 0.5) { state.goal = target.position; return true; }
   state.still = true;
   target.nibbled = (target.nibbled ?? 0) + dt;
+  state.chewed = (state.chewed ?? 0) + dt;
+  if (state.chewed > 5) { state.chewed = 0; food.ate?.(`dead ${target.spec.name}`, 0.1); }
   target.body.scale.setScalar((target.spec.scale ?? 1) * Math.max(0.4, 1 - target.nibbled / 160));
   if (target.nibbled > 90) { things.removeFood(target); state.meal = null; }
   return true;
@@ -181,6 +183,7 @@ function hunt(food, state, { all, dt }, like) {
     if (meat) meat.scale.z = Math.max(0, 1 - (state.eating - like.pin) / like.eat);
   }
   if (state.eating > like.pin + like.eat) {
+    food.ate?.(prey.spec.name, 1);
     leaveShell(prey);
     Object.assign(state, { prey: null, eating: 0, hungryIn: like.again });
   }

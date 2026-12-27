@@ -324,8 +324,10 @@ class World {
 
   // Puts a rock or model down at a new spot (you dragged it).
   moveRock(rock, x, z) {
-    rock.center.x = clamp(x, -TANK.width / 2 + rock.radii.x * 0.6, TANK.width / 2 - rock.radii.x * 0.6);
-    rock.center.z = clamp(z, -TANK.depth / 2 + rock.radii.z * 0.6, TANK.depth / 2 - rock.radii.z * 0.6);
+    // (A hide can be big: the whole of it is kept off the glass.)
+    const reach = rock.thing?.toy?.hide ? rock.span : { x: rock.radii.x * 0.6, z: rock.radii.z * 0.6 };
+    rock.center.x = clamp(x, -TANK.width / 2 + reach.x, TANK.width / 2 - reach.x);
+    rock.center.z = clamp(z, -TANK.depth / 2 + reach.z, TANK.depth / 2 - reach.z);
     if (rock.thing) return;
     // One you have hold of rides over whatever it passes, so it can be set on top.
     rock.center.y = rock.dragged ? this.surfaceHeight(rock.center.x, rock.center.z, rock) + tallOf(rock) + 0.4

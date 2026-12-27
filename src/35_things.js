@@ -19,9 +19,10 @@ const foodKinds = () => Object.keys(FOOD_KINDS).sort((first, second) => FOOD_KIN
 const MODEL_SIZE = 3.5;          // longest side of a model when it is first dropped in
 const UNTURNED = new THREE.Quaternion();
 // How many of each may be in the tank until you change it; there is no top.
-// `unlimited` is the "powerful computer" tick box: no limit on toys, stones or
-// plants (87_plants.js counts those).
-const FIRST_LIMITS = { toys: 100, stones: 200, plants: 100, models: 120, food: 120, unlimited: false };
+// `food` is for food creatures dropped in; `born` is where births stop, counting
+// every food creature in the tank. `unlimited` is the "powerful computer" tick
+// box: no limit on toys, stones, plants (87_plants.js counts those) or births.
+const FIRST_LIMITS = { toys: 100, stones: 200, plants: 100, models: 120, food: 120, born: 100, unlimited: false };
 
 // A skin-less part with a dark outline, for the food animals.
 function foodPart(group, geometry, material, outline, place = {}) {
@@ -284,6 +285,8 @@ class Food {
   }
 }
 
+const MOST_HIDE = 14;                 // the longest side of a hide: a den for the biggest octopus
+
 // A 3D model you added. The octopus treats it like a new rock: something solid
 // with a rounded shape fitted around it, which it can stand on and feel over.
 class Model {
@@ -430,7 +433,7 @@ class Model {
   }
 
   resize(size) {
-    this.size = clamp(size, this.toy ? 0.4 : 0.9, 9);
+    this.size = clamp(size, this.toy ? 0.4 : 0.9, this.toy?.hide ? MOST_HIDE : 9);
     this.fitted.scale.setScalar(this.size * this.base);
     this.entry.radii.set(this.unit.x, this.unit.y, this.unit.z)
       .multiplyScalar(this.size * 0.55).max(new THREE.Vector3(0.3, 0.3, 0.3));
@@ -616,7 +619,17 @@ class Things {
   makeRoom(kind) {
     const limit = Math.max(1, this.limits[kind]);
     if (kind === 'food') {
-      while (this.food.length >= limit) this.removeFood(this.food.find((food) => !food.held && !food.boxed) ?? this.food[0]);
+      if (this.birthing) return;
+      // Births have their own number and may have taken the tank past this one:
+      // then one still goes for one coming in, but those born here are not all swept out.
+      const over = this.food.length - limit + 1;
+      const bornHere = this.food.filter((food) => food.individual?.born).length;
+      const free = (food) => !food.held && !food.boxed;
+      for (let left = Math.max(Math.min(over, 1), over - bornHere); left > 0; left--) {
+        // More than one to go means the number was lowered: then those dropped in go first.
+        const next = (over > 1 && this.food.find((food) => free(food) && !food.individual?.born)) || this.food.find(free) || this.food[0];
+        this.removeFood(next);
+      }
       return;
     }
     const same = () => this.models.filter((model) => !model.toy);

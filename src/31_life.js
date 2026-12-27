@@ -194,6 +194,7 @@ class TankLife {
         things.addScrap(lid, { lift: 0.22, flip: Math.PI });
       }
       things.removeFood(clam);
+      star.ate?.('clam', 1);
       Object.assign(state, { prey: null, feeding: false, fed: 500, pulledFor: 0, mode: 'rest', modeLeft: 20 });
     }
     return wanted;

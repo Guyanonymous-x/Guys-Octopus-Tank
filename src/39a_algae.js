@@ -8,11 +8,15 @@
 //                                  scrapes it away round the spot; returns how
 //                                  much was taken, in square units of thick film.
 //                                  Film further off than `reach` is left alone.
-//   richest(from, { range, least, accept })
+//   richest(from, { range, least, accept, near, weigh })
 //                                  where the most film is near by, or null:
 //                                  { point, normal, amount, on, entry }.
 //                                  accept(point, normal, on, entry) can turn a
 //                                  place down (one the animal cannot get to).
+//                                  `near`: how far off film counts half as much
+//                                  (a slow animal wants a small figure);
+//                                  weigh(on) is how well the animal likes the
+//                                  'rock', 'object' or 'glass', 0 for not at all.
 // Who grazes it, and how, is in 88_grazers.js (the urchin in its own folder).
 
 const ALGAE_GROW = 0.01;           // a lit clean patch shows film in about 2 minutes, thick in about 8 (weeks in life)
@@ -533,18 +537,24 @@ class Algae {
     return taken;
   }
 
-  richest(from, { range = 8, least = 0.2, accept = null } = {}) {
+  richest(from, { range = 8, least = 0.2, accept = null, near = 0, weigh = null } = {}) {
     let best = null;
     let bestScore = 0;
     const point = new THREE.Vector3();
     const normal = new THREE.Vector3();
     for (const film of this.films()) {
+      const liked = weigh ? weigh(film.kind) : 1;
+      if (liked <= 0) continue;
+      // Nothing on it can be near enough: it is not gone through.
+      const { entry } = film;
+      if (entry ? from.distanceTo(entry.center) > range + Math.max(entry.radii.x, entry.radii.y, entry.radii.z)
+        : (from.x - film.middle.x) * film.facing.x + (from.z - film.middle.z) * film.facing.z > range) continue;
       for (let index = 0; index < film.amount.length; index += 2) {
         const amount = film.amount[index];
         if (amount < least || film.light[index] <= 0) continue;
         const away = Math.hypot(film.place[index * 3] - from.x, film.place[index * 3 + 1] - from.y, film.place[index * 3 + 2] - from.z);
         if (away > range) continue;
-        const score = amount * (1 - away / (range * 1.25));
+        const score = liked * amount * (near ? 1 / (1 + away / near) : 1 - away / (range * 1.25));
         if (score <= bestScore) continue;
         if (accept && !accept(point.fromArray(film.place, index * 3), film.normalAt(index, normal), film.kind, film.entry)) continue;
         bestScore = score;

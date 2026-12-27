@@ -110,7 +110,7 @@ function fillAnimals() {
     row.append(
       make('button', {
         type: 'button', className: together.includes(cast.selected) ? 'pick on' : 'pick', textContent: name,
-        title: 'Your orders and the panels are for the one chosen', onclick: () => cast.select(member),
+        title: 'Your orders and the panels are for the one chosen', onclick: () => { watchFood(null); cast.select(member); },
       }),
       make('button', {
         type: 'button', className: 'gone', textContent: '×', disabled: together.length >= cast.members.length,
@@ -126,6 +126,9 @@ const chosenOnes = () => cast.groupOf(cast.selected);
 
 // The order buttons come from what the chosen animal's kind registers.
 let orderKind = null;
+// A small food animal chosen to be watched (90_food_individuals.js), or null. Your
+// orders still go to the chosen creature.
+let watched = null;
 function fillOrders() {
   const def = cast.selected.def;
   if (orderKind === def.kind) return;
@@ -187,6 +190,7 @@ document.getElementById('addCreature').addEventListener('click', () => {
   // A kind may pass over one the water does not suit, and give another.
   const { variantToAdd } = CREATURE_KINDS.get(kindList.value);
   if (variantToAdd) variant = variantToAdd(variant);
+  watchFood(null);
   cast.select(cast.addGroup(kindList.value, { variant })[0]);
 });
 
@@ -355,7 +359,7 @@ const daylightList = document.getElementById('daylight');
 daylightList.addEventListener('change', () => things.daylight.choose(daylightList.value));
 
 // ---- how many of each may be in the tank (remembered) ----
-const LIMIT_BOXES = { toys: 'limitToys', stones: 'limitStones', plants: 'limitPlants', models: 'limitModels', food: 'limitFood' };
+const LIMIT_BOXES = { toys: 'limitToys', stones: 'limitStones', plants: 'limitPlants', models: 'limitModels', food: 'limitFood', born: 'limitBorn' };
 try {
   const remembered = JSON.parse(localStorage.getItem('octopusLimits') ?? '{}');
   // With no number for stones, its number for toys was for toys, stones and puzzles together.
@@ -378,7 +382,7 @@ for (const [kind, id] of Object.entries(LIMIT_BOXES)) {
 const noLimitBox = document.getElementById('noLimit');
 noLimitBox.checked = things.limits.unlimited === true;
 noLimitBox.addEventListener('change', () => { things.limits.unlimited = noLimitBox.checked; keepLimits(); });
-things.onFull = (kind) => complain(`The tank has ${things.countOf(kind)} ${kind === 'toys' ? 'toys and puzzles' : kind}, its limit, so no more go in (too many can slow it down). To add more, tick “Powerful computer: no toy, stone or plant limit” or raise the number under “Most in the tank at once”.`);
+things.onFull = (kind) => complain(`The tank has ${things.countOf(kind)} ${kind === 'toys' ? 'toys and puzzles' : kind}, its limit, so no more go in (too many can slow it down). To add more, tick “Powerful computer: no toy, stone, plant or birth limit” or raise the number under “Most in the tank at once”.`);
 
 const parseGltf = async (file) => {
   const data = await file.arrayBuffer();
@@ -602,12 +606,12 @@ function release(event) {
   }
   if (event.type === 'pointercancel' || Math.hypot(event.clientX - startX, event.clientY - startY) > 5) return;
   // With several animals, a click on another one chooses it.
-  if (event.button === 0 && !tool && !food && cast.members.length > 1) {
+  if (event.button === 0 && !tool && !food && (cast.members.length > 1 || watched)) {
     const animal = animalUnder(event, point ? point.distanceTo(camera.position) + 1 : Infinity);
-    if (animal && animal !== cast.selected) { cast.select(animal); return; }
+    if (animal && (animal !== cast.selected || watched)) { watchFood(null); cast.select(animal); return; }
   }
   if (event.button === 2 || (tool === 'remove' && event.button === 0)) {
-    if (food) { cast.takeFood(food); things.removeFood(food); }
+    if (food) takeOutFood(food);
     else if (scrap) things.removeScrap(scrap);
     else if (rock) things.removeSolid(rock);
     return;
@@ -675,12 +679,12 @@ function present(elapsed, amount) {
   cast.writeShadows(SHARED.shadows.value);
 
   if (followBox.checked) {
-    followPoint.copy(cast.selected.focusPoint);
+    followPoint.copy(watched?.position ?? cast.selected.focusPoint);
     const move = followPoint.sub(controls.target).multiplyScalar(ease(2, elapsed));
     controls.target.add(move);
     camera.position.add(move);
     const distance = camera.position.distanceTo(controls.target);
-    camera.position.lerp(controls.target, clamp((distance - 17) / distance, -0.2, 1) * ease(1.2, elapsed));
+    camera.position.lerp(controls.target, clamp((distance - (watched ? 8 : 17)) / distance, -0.2, 1) * ease(1.2, elapsed));
   }
   liftView(elapsed);
   glide(elapsed);
@@ -713,8 +717,8 @@ function frame(now) {
     statusClock = 0.25;
     showOrder(); // some orders end by themselves
     const chosen = cast.selected;
-    const status = chosen.status();
-    document.getElementById('doing').textContent = cast.members.length > 1 ? `${chosen.name}: ${status.doing}` : status.doing;
+    const status = watched ? foodStatus(watched) : chosen.status();
+    document.getElementById('doing').textContent = watched || cast.members.length > 1 ? `${status.name ?? chosen.name}: ${status.doing}` : status.doing;
     document.getElementById('why').textContent = status.why;
     document.getElementById('pace').textContent = status.pace;
     document.getElementById('learnt').textContent = status.learnt;

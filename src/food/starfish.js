@@ -307,7 +307,7 @@ function liveStar(food, dt) {
       if (state.mode === 'walk') {
         if (state.away && state.fear > 0) steerStar(food, state.away, dt);
         else if (state.prey) steerStar(food, starScratch.after.subVectors(state.prey.position, food.position), dt);
-        speed = state.flee > 0 ? STAR_HURRY : STAR_SPEED;
+        speed = (state.flee > 0 ? STAR_HURRY : STAR_SPEED) * (food.spec.quick ?? 1);   // (each its own pace: 90_food_individuals.js)
         stepping = 1;
       }
       want.forEach((pose, arm) => {
